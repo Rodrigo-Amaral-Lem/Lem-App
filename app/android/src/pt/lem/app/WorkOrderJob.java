@@ -51,6 +51,7 @@ public final class WorkOrderJob extends JobService {
         }
         PersistableBundle extras = new PersistableBundle();
         extras.putString("root", root);
+        extras.putLong("packageUpdate", packageUpdate(context));
         ComponentName service = new ComponentName(context, WorkOrderJob.class);
         jobs.schedule(new JobInfo.Builder(PERIODIC, service).setExtras(extras)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
@@ -59,7 +60,18 @@ public final class WorkOrderJob extends JobService {
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setOverrideDeadline(5_000).build());
     }
 
+    private static long packageUpdate(Context context) {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).lastUpdateTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     @Override public boolean onStartJob(JobParameters params) {
+        // A replacement APK can use another provider even at the same version.
+        // Only the active native session may schedule jobs for the current install.
+        if (params.getExtras().getLong("packageUpdate", -1) != packageUpdate(this)) return false;
         active.put(params.getJobId(), executor.submit(() -> {
             boolean retry = false;
             try {

@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Aplicação 0.12.0 · Edição 2.22 · 25 de novembro de 2026
+Desktop · Aplicação 0.13.0 · Edição 2.23 · 30 de novembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. As ações são realizadas com o rato e o teclado. Clique nos botões e utilize a roda do rato ou a barra de deslocação para percorrer o relatório.
 
-Este manual descreve a versão 0.12.0 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. Todas as capturas desta edição mostram a interface desktop.
+Este manual descreve a versão 0.13.0 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. Todas as capturas desta edição mostram a interface desktop.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -34,25 +34,27 @@ O administrador pode abrir o ícone de notas junto à seta do cartão, escolher 
 
 ### Preparar o dispositivo
 
-Instale a versão disponibilizada pela Lem. Tenha as credenciais da sua conta e confirme que dispõe de espaço livre para fotografias e vídeos. No primeiro acesso, ligue o dispositivo à Internet para obter os contratos e os carregadores atribuídos.
+Instale a app, reserve espaço para fotografias e vídeos e ligue o computador à Internet para obter os contratos e carregadores atribuídos.
 
 1. Abra a app e clique no **ícone da conta**, no canto superior direito.
 
-2. Confirme a **Ligação ao servidor**. Utilize **Usar servidor Lem** ou o endereço indicado pelo administrador da sua instalação.
+2. Confirme a **Ligação ao servidor**. **Usar servidor Lem** seleciona o piloto. Para desenvolvimento, indique **https://app-dev.loadingelectricmobility.com:4443**. Em legacy, indique o servidor da sua instalação.
 
-3. Preencha **Email** e **Password** e escolha **Entrar**. Se não tiver conta ou acesso ao contrato, contacte o administrador.
+3. Na edição Entra, escolha **Entrar com Microsoft**, conclua a autenticação no navegador e regresse à app. Na edição legacy, preencha **Email** e **Password** e escolha **Entrar**.
 
 4. Em **Contratos**, selecione o contrato e escolha **Atualizar** para obter a informação disponível no servidor.
 
-Ao fechar e reabrir a app, a sessão é retomada quando o servidor a confirma. Se estiver sem rede, pode continuar a usar os dados locais enquanto a app aguarda ligação. O servidor pede novo login após 365 dias ou quando a administração revoga a sessão. Num computador partilhado, escolha **Terminar sessão** quando acabar.
+Ao reabrir a app, o servidor confirma a sessão. Sem rede, pode trabalhar com os dados locais. A sessão dura até oito horas em Entra e até 365 dias em legacy, salvo revogação. Num computador partilhado, escolha **Terminar sessão** quando acabar.
 
-### Alterar a minha password
+Na edição Entra, o administrador abre **Gestão → Contas e acessos**, introduz o email e escolhe **Criar técnico**. O acesso aos contratos é atribuído separadamente.
 
-Com sessão iniciada e ligação ao servidor, abra o **ícone da conta** e escolha **Alterar a minha password**. Introduza a password atual, escreva a nova (12 a 200 caracteres), repita-a e escolha **Guardar password**. A sessão continua ativa neste dispositivo. Nos outros dispositivos, entre com a nova password.
+### Alterar a minha password (legacy)
 
-### Repor a password de um técnico (administrador)
+Com sessão iniciada e ligação ao servidor, abra o **ícone da conta → Alterar a minha password**. Introduza a atual, repita a nova (12 a 200 caracteres) e escolha **Guardar password**. A sessão mantém-se neste dispositivo. Nos restantes, entre com a nova password.
 
-Em **Gestão → Contas e acessos**, selecione a conta de um técnico e escolha **Repor password do técnico…**. Introduza a nova password duas vezes (12 a 200 caracteres) e confirme. É necessária ligação e servidor atualizado. O técnico deve voltar a entrar em cada dispositivo; os seus reports e acessos mantêm-se. Esta opção não permite alterar passwords de administradores.
+### Repor a password de um técnico (administrador legacy)
+
+Com ligação ao servidor atualizado, abra **Gestão → Contas e acessos**, selecione o técnico e escolha **Repor password do técnico…**. Repita a nova password (12 a 200 caracteres) e confirme. O técnico volta a entrar nos seus dispositivos e mantém os reports e acessos.
 
 ### Guia rápido de uma intervenção
 
@@ -65,11 +67,11 @@ Em **Gestão → Contas e acessos**, selecione a conta de um técnico e escolha 
 
 ### Trabalhar no computador
 
-Utilize o rato para selecionar contratos, carregadores e respostas. Pode introduzir os valores diretamente com o teclado e utilizar a tecla Tab para avançar entre controlos. Confirme sempre o campo ativo antes de escrever.
+Selecione contratos, carregadores e respostas com o rato. Use Tab para mudar de campo e confirme a seleção antes de escrever.
 
-Em **PCVEs**, os administradores podem escolher **Importar Excel** ou abrir uma ficha e escolher **Editar ficha**.
+Em **PCVEs**, o administrador pode usar **Importar Excel** ou abrir uma ficha e escolher **Editar ficha**.
 
-Pode anexar fotografias, vídeos e uma imagem da assinatura a partir dos ficheiros do computador. Ajuste a largura da janela se os controlos estiverem demasiado juntos.
+Anexe fotografias, vídeos e a imagem da assinatura a partir do computador. Alargue a janela para espaçar os controlos.
 
 ## 03 Escolher o contrato e o carregador
 

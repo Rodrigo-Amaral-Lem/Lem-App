@@ -197,7 +197,9 @@ IDs appear in `resumo-exportacao.json`; repeating creates another folder, never 
 deliveries. Duplicate public filenames use a `report-<internal ID>` subfolder. Individual exports
 remain available on Android; whole-contract export is desktop-only.
 
-Administrators can use **Gestão → Contas e acessos**, select a technician, and choose
+In an Entra build, an administrator opens **Gestão → Contas e acessos** and selects **Criar técnico** with the directory email. The server confirms its identity through Graph. Microsoft manages credentials for these accounts.
+
+In a legacy build, administrators can use **Gestão → Contas e acessos**, select a technician, and choose
 **Repor password do técnico…**. Enter the replacement twice (12–200 characters) and confirm.
 The server accepts only technician targets, revokes every previous session and records the actor
 and target in its audit. Reports, ownership, assignments and device caches remain unchanged.

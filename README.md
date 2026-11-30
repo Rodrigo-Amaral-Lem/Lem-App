@@ -1,9 +1,6 @@
 # LEM App
 
-The Qt client for charger maintenance reports. The current source declares **0.2.0**, uses
-checklist **6**, and includes the manual-reading, general-notes and signature-photo changes approved
-after that release number was assigned. There is no newly numbered binary release implied by these
-guides.
+The Qt client for charger maintenance reports. Version **0.13.0** uses checklist **8** and supports Entra and legacy builds. Select the build for your server when installing or updating.
 
 ## Start here
 

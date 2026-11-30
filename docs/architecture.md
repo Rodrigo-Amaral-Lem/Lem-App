@@ -21,6 +21,8 @@ copy is not a durable edit.
 | [NetworkSecurity.h](../app/src/NetworkSecurity.h), [EvidenceMedia.h](../app/src/EvidenceMedia.h) | Reply limits/redirects and bounded native evidence handling |
 | [ServerSettings.h](../app/src/ServerSettings.h), [Theme.h](../app/src/Theme.h) | Server preference migration and appearance defaults |
 
+The Entra build opens the system browser, binds a temporary loopback endpoint, and exchanges the one-use code using PKCE. Server selection and account UUID scope offline state. The legacy build submits credentials through its existing password flow.
+
 ## State and notifications
 
 `m_reports` holds reports by UUID; `m_current` is the selected report mirrored back into that

@@ -20,6 +20,10 @@
 #include "ReportNaming.h"
 #include <QVersionNumber>
 #include <QDesktopServices>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QUrlQuery>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFile>
@@ -244,7 +248,8 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
         if (!digest.isEmpty()) {
             const auto record = QJsonDocument::fromJson(SessionStore::load(m_root)).object();
             const auto token = record["token"].toString();
-            if (!token.isEmpty() && record["server"].toString() == m_server &&
+            if (!token.isEmpty() && record["auth_mode"].toString("legacy") == (entraAuth() ? "entra" : "legacy") &&
+                record["server"].toString() == m_server &&
                 record["user_id"] == m_user["id"] && sessionDigest(token) == digest) {
                 m_pendingSessionToken = token;
                 m_sessionPersisted = true;
@@ -525,7 +530,9 @@ bool Lem::online() {
             m_sessionRetry.start(0);
             status("Sessão guardada. A aguardar validação no servidor.");
         } else {
-            status("Entre com email e password para comunicar com o servidor. Os rascunhos locais foram conservados.");
+            status(entraAuth()
+                       ? "Entre com Microsoft para comunicar com o servidor. Os rascunhos locais foram conservados."
+                       : "Entre com email e password para comunicar com o servidor. Os rascunhos locais foram conservados.");
         }
         return false;
     }
@@ -547,7 +554,7 @@ QNetworkReply *Lem::request(QString method, QString path, QByteArray body, Callb
     req.setHeader(QNetworkRequest::ContentTypeHeader, content);
     const auto requestToken = restoring ? m_pendingSessionToken : m_token;
     const bool sentBearer = !requestToken.isEmpty() &&
-                            path != "/api/client-compatibility" && path != "/api/login";
+                            path != "/api/client-compatibility" && path != "/api/login" && path != "/api/entra/exchange";
     if (sentBearer)
         req.setRawHeader("Authorization", "Bearer " + requestToken.toUtf8());
     const auto requestServer = m_server;
@@ -789,7 +796,7 @@ bool Lem::saveLastUser(const QString &digest) const {
 }
 
 bool Lem::saveSession() {
-    const auto record = json({{"server", m_server}, {"user_id", m_user.value("id")}, {"token", m_token}});
+    const auto record = json({{"auth_mode", entraAuth() ? "entra" : "legacy"}, {"server", m_server}, {"user_id", m_user.value("id")}, {"token", m_token}});
     const bool stored = SessionStore::save(m_root, record);
     // The identity marker matches only this exact token. A partial write must
     // never restore a prior account/session from a different record.
@@ -815,6 +822,127 @@ void Lem::clearSession() {
     m_sessionPersisted = false;
 }
 
+void Lem::cancelMicrosoftLogin() {
+    if (!m_loginListener)
+        return;
+    m_loginListener->close();
+    m_loginListener->deleteLater();
+    m_loginListener = nullptr;
+    m_busy = false;
+    status("Entrada com Microsoft cancelada.");
+}
+
+// Only the app that opened this ephemeral loopback port knows the PKCE verifier.
+void Lem::openMicrosoftLogin() {
+    auto listener = new QTcpServer(this);
+    m_loginListener = listener;
+    const auto fail = [this, listener](const QString &message) {
+        listener->close();
+        listener->deleteLater();
+        m_loginListener = nullptr;
+        m_busy = false;
+        status(message);
+    };
+    if (!listener->listen(QHostAddress::LocalHost, 0)) {
+        fail("Não foi possível preparar o regresso do navegador à app.");
+        return;
+    }
+
+    QByteArray verifierBytes;
+    for (int i = 0; i < 8; ++i) {
+        const quint32 random = QRandomGenerator::system()->generate();
+        verifierBytes.append(reinterpret_cast<const char *>(&random), sizeof(random));
+    }
+    const auto encoding = QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals;
+    const auto verifier = verifierBytes.toBase64(encoding);
+    const auto challenge = QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(encoding);
+    const auto state = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    connect(listener, &QTcpServer::newConnection, this, [this, listener, state, verifier]() {
+        while (auto socket = listener->nextPendingConnection()) {
+            socket->setReadBufferSize(4096);
+            QTimer::singleShot(5000, socket, &QObject::deleteLater);
+            auto receive = [this, listener, socket, state, verifier]() {
+                if (!listener->isListening() || !socket->canReadLine())
+                    return;
+                const auto parts = socket->readLine(4096).trimmed().split(' ');
+                const QUrl target = parts.size() == 3 ? QUrl::fromEncoded(parts[1]) : QUrl();
+                const QUrlQuery query(target);
+                const auto code = query.queryItemValue("code");
+                static const QRegularExpression validCode("^[A-Za-z0-9_-]{43}$");
+                if (parts.value(0) != "GET" || target.path() != "/lem/callback" ||
+                    query.queryItemValue("state") != state || !validCode.match(code).hasMatch()) {
+                    socket->write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+                    socket->disconnectFromHost();
+                    return;
+                }
+                listener->close();
+                // Let the success message flush before the listener destroys its children.
+                socket->setParent(this);
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                              "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
+                              "Pode fechar esta janela e regressar à app LEM.");
+                socket->disconnectFromHost();
+                socket->disconnect(this);
+                listener->deleteLater();
+                m_loginListener = nullptr;
+                status("A concluir a autenticação…");
+                request("POST", "/api/entra/exchange",
+                        json({{"code", code}, {"verifier", QString::fromLatin1(verifier)}}),
+                        [this](QByteArray data) { acceptLogin(data); }, "application/json",
+                        [this](int, QString) {
+                            m_busy = false;
+                            status("Não foi possível concluir a autenticação. Volte a entrar.");
+                        });
+            };
+            connect(socket, &QTcpSocket::readyRead, this, receive);
+            receive();
+        }
+    });
+    QTimer::singleShot(300000, listener, [listener, fail]() {
+        if (listener->isListening())
+            fail("O pedido de entrada expirou. Volte a entrar com Microsoft.");
+    });
+    QUrl url(m_server + "/auth/saml/login");
+    QUrlQuery query;
+    query.addQueryItem("challenge", QString::fromLatin1(challenge));
+    query.addQueryItem("port", QString::number(listener->serverPort()));
+    query.addQueryItem("state", state);
+    url.setQuery(query);
+    if (!QDesktopServices::openUrl(url)) {
+        fail("Não foi possível abrir o navegador do sistema.");
+        return;
+    }
+    status("Conclua a entrada no navegador e regresse à app LEM.");
+}
+
+void Lem::acceptLogin(QByteArray data) {
+    const auto o = QJsonDocument::fromJson(data).object();
+    if (o["token"].toString().isEmpty() ||
+        o["user"].toObject()["id"].toString().isEmpty()) {
+        m_busy = false;
+        status("Resposta de autenticação inválida.");
+        return;
+    }
+    m_token = o["token"].toString();
+    m_pendingSessionToken.clear();
+    m_sessionRetry.stop();
+    m_user = o["user"].toObject();
+    m_users = {};
+    m_deletedContracts = {};
+    emit contractTrashChanged();
+    m_importInfo = {};
+    m_preview = {};
+    m_excel.clear();
+    loadUser();
+    const bool remembered = saveSession();
+    m_busy = false;
+    if (m_localReadError) { emit changed(); return; }
+    refresh();
+    scheduleSync(1500);
+    if (!remembered)
+        status("Sessão iniciada. O dispositivo não guardou a sessão para a próxima abertura.");
+}
+
 // Recheck the server on every login attempt, before sending credentials. Cached
 // policy/offline identity never authorizes a login. The server also gates POST /login.
 void Lem::login(QString email, QString password) {
@@ -835,35 +963,20 @@ void Lem::login(QString email, QString password) {
                 status(m_clientCompatibility["message"].toString());
                 return;
             }
+            const auto policy = QJsonDocument::fromJson(data).object();
+            const QString mode = policy.value("auth_mode").toString("legacy");
+            if (mode != (entraAuth() ? "entra" : "legacy")) {
+                m_busy = false;
+                status("O modo de autenticação desta app é incompatível com este servidor.");
+                return;
+            }
+            if (entraAuth()) {
+                openMicrosoftLogin();
+                return;
+            }
             status("Versão compatível. A iniciar sessão…");
             request("POST", "/api/login", json({{"email", email}, {"password", password}}),
-                    [this](QByteArray data) {
-                        const auto o = QJsonDocument::fromJson(data).object();
-                        if (o["token"].toString().isEmpty() ||
-                            o["user"].toObject()["id"].toString().isEmpty()) {
-                            m_busy = false;
-                            status("Resposta de autenticação inválida.");
-                            return;
-                        }
-                        m_token = o["token"].toString();
-                        m_pendingSessionToken.clear();
-                        m_sessionRetry.stop();
-                        m_user = o["user"].toObject();
-                        m_users = {};
-                        m_deletedContracts = {};
-                        emit contractTrashChanged();
-                        m_importInfo = {};
-                        m_preview = {};
-                        m_excel.clear();
-                        loadUser();
-                        const bool remembered = saveSession();
-                        m_busy = false;
-                        if (m_localReadError) { emit changed(); return; }
-                        refresh();
-                        scheduleSync(1500);
-                        if (!remembered)
-                            status("Sessão iniciada. O dispositivo não guardou a sessão para a próxima abertura.");
-                    });
+                    [this](QByteArray data) { acceptLogin(data); });
         },
         "application/json",
         [this](int, QString) {
@@ -3385,8 +3498,10 @@ void Lem::createUser(QString email, QString name, QString password, QString role
         return;
     m_busy = true;
     emit changed();
-    request("POST", "/api/users",
-            json({{"email", email}, {"name", name}, {"password", password}, {"role", role}}),
+    QJsonObject body{{"email", email}, {"name", name}, {"role", role}};
+    if (!entraAuth())
+        body.insert("password", password);
+    request("POST", entraAuth() ? "/api/entra/technicians" : "/api/users", json(body),
             [this](QByteArray data) {
                 m_busy = false;
                 Q_UNUSED(data);
@@ -3396,7 +3511,7 @@ void Lem::createUser(QString email, QString name, QString password, QString role
 bool Lem::changeOwnPassword(QString current, QString replacement, QString confirmation) {
     // Count Unicode characters as the server does, including supplementary characters.
     const auto length = replacement.toUcs4().size();
-    if (!authenticated() || m_busy || current.isEmpty() || current.toUcs4().size() > 200 ||
+    if (entraAuth() || !authenticated() || m_busy || current.isEmpty() || current.toUcs4().size() > 200 ||
         length < 12 || length > 200 || confirmation != replacement)
         return false;
 
@@ -3432,7 +3547,7 @@ bool Lem::changeOwnPassword(QString current, QString replacement, QString confir
 }
 
 bool Lem::resetTechnicianPassword(QString id, QString password) {
-    if (m_busy || m_user["role"] != "admin" || !online()) return false;
+    if (entraAuth() || m_busy || m_user["role"] != "admin" || !online()) return false;
     bool technician = false;
     for (const auto value : m_users) {
         const auto user = value.toObject();

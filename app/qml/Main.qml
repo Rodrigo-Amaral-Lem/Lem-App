@@ -1930,7 +1930,7 @@ ApplicationWindow {
                     symbol: "account"
                     Layout.preferredWidth: win.touchHeight
                     Layout.preferredHeight: win.touchHeight
-                    enabled: !lem.busy
+                    enabled: !lem.busy || lem.waitingForMicrosoft
                     property bool demoSession: lem.server.indexOf("demo:") === 0
                     text: demoSession ? "Demonstração · sem sessão no servidor"
                           : lem.authenticated ? "Sessão iniciada · " + (lem.user.name || lem.user.email || "Conta")
@@ -4469,9 +4469,11 @@ ApplicationWindow {
                     width: parent.width
                     spacing: 5
                     UiLabel {
+                        visible: !lem.entraAuth
                         text: "Email"
                     }
                     UiTextField {
+                        visible: !lem.entraAuth
                         id: emailField
                         implicitHeight: win.touchHeight
                         Accessible.name: "Email"
@@ -4480,9 +4482,11 @@ ApplicationWindow {
                         selectByMouse: true
                     }
                     UiLabel {
+                        visible: !lem.entraAuth
                         text: "Password"
                     }
                     UiTextField {
+                        visible: !lem.entraAuth
                         id: passwordField
                         implicitHeight: win.touchHeight
                         Accessible.name: "Password"
@@ -4497,11 +4501,18 @@ ApplicationWindow {
                     UiButton {
                         primary: true
                         implicitHeight: win.touchHeight
-                        text: "Entrar"
+                        text: lem.waitingForMicrosoft ? "Cancelar entrada" : lem.entraAuth ? "Entrar com Microsoft" : "Entrar"
                         width: parent.width
-                        enabled: !win.networkActivity
+                        enabled: lem.waitingForMicrosoft || !win.networkActivity
                         onClicked: {
-                            lem.server = serverField.text;
+                            if (lem.waitingForMicrosoft) {
+                                lem.cancelMicrosoftLogin();
+                                return;
+                            }
+                            const selected = serverField.text.trim().replace(/\/+$/, "");
+                            lem.server = selected;
+                            if (lem.server !== selected)
+                                return;
                             lem.login(emailField.text, passwordField.text);
                             passwordField.clear();
                         }
@@ -4522,7 +4533,7 @@ ApplicationWindow {
                     objectName: "openOwnPassword"
                     text: "Alterar a minha password"
                     width: parent.width
-                    visible: lem.authenticated
+                    visible: !lem.entraAuth && lem.authenticated
                     enabled: !win.networkActivity
                     onClicked: {
                         loginDialog.close();
@@ -6668,7 +6679,7 @@ ApplicationWindow {
                             wrapMode: Text.Wrap
                         }
                         UiLabel {
-                            text: "Nome"
+                            text: lem.entraAuth ? "Nome (opcional)" : "Nome"
                         }
                         UiTextField {
                             id: newName
@@ -6690,13 +6701,15 @@ ApplicationWindow {
                             Layout.minimumWidth: 0
                         }
                         UiLabel {
-                            text: "Password inicial"
+                            visible: !lem.entraAuth
+                        text: "Password inicial"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             wrapMode: Text.Wrap
                         }
                         UiTextField {
-                            id: newPassword
+                            visible: !lem.entraAuth
+                        id: newPassword
                             objectName: "newPassword"
                             implicitHeight: win.touchHeight
                             placeholderText: "Password inicial (mínimo 12 caracteres)"
@@ -6705,13 +6718,15 @@ ApplicationWindow {
                             Layout.minimumWidth: 0
                         }
                         UiLabel {
-                            text: "Perfil da nova conta"
+                            visible: !lem.entraAuth
+                        text: "Perfil da nova conta"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             wrapMode: Text.Wrap
                         }
                         UiComboBox {
-                            id: newUserRole
+                            visible: !lem.entraAuth
+                        id: newUserRole
                             objectName: "newUserRole"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -6731,7 +6746,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             text: newUserRole.currentIndex === 1 ? "Criar administrador" : "Criar técnico"
-                            enabled: lem.authenticated && lem.user.role === "admin" && !lem.busy && newName.text.trim().length > 0 && newEmail.text.indexOf("@") > 0 && newPassword.text.length >= 12
+                            enabled: lem.authenticated && lem.user.role === "admin" && !lem.busy && (lem.entraAuth || newName.text.trim().length > 0) && newEmail.text.indexOf("@") > 0 && (lem.entraAuth || newPassword.text.length >= 12)
                             onClicked: {
                                 lem.createUser(newEmail.text, newName.text, newPassword.text, newUserRole.currentIndex === 1 ? "admin" : "tech");
                                 newPassword.clear();
@@ -6768,7 +6783,7 @@ ApplicationWindow {
                             text: "Repor password do técnico…"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            visible: lem.user.role === "admin"
+                            visible: !lem.entraAuth && lem.user.role === "admin"
                             enabled: lem.authenticated && !lem.busy && userBox.currentIndex >= 0
                                      && (lem.users[userBox.currentIndex] || {}).role === "tech"
                             onClicked: {
@@ -6779,6 +6794,7 @@ ApplicationWindow {
                             }
                         }
                         UiLabel {
+                            visible: !lem.entraAuth
                             text: "O reset de password está disponível apenas para contas de técnicos."
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true

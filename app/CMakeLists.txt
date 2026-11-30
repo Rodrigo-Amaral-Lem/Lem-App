@@ -2,7 +2,12 @@
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 cmake_minimum_required(VERSION 3.25)
-project(Lem VERSION 0.12.0 LANGUAGES CXX)
+project(Lem VERSION 0.13.0 LANGUAGES CXX)
+set(LEM_AUTH_MODE "entra" CACHE STRING "LEM authentication provider (entra or legacy)")
+set_property(CACHE LEM_AUTH_MODE PROPERTY STRINGS entra legacy)
+if(NOT LEM_AUTH_MODE MATCHES "^(entra|legacy)$")
+ message(FATAL_ERROR "LEM_AUTH_MODE must be entra or legacy")
+endif()
 set(report_limits_file "${CMAKE_CURRENT_SOURCE_DIR}/../shared/report-limits.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${report_limits_file}")
 file(READ "${report_limits_file}" report_limits)
@@ -30,6 +35,9 @@ qt_standard_project_setup(REQUIRES 6.12)
 # once per test target makes every reconfigure needlessly slow and finds foreign QML.
 list(APPEND QT_QML_IMPORT_SCANNER_EXTRA_ARGS -exclude build)
 qt_add_executable(Lem src/main.cpp src/Lem.cpp src/LemOffline.cpp src/LemWorkOrders.cpp src/LemInterventions.cpp src/LemReportGroups.cpp src/Lem.h src/ReportPdf.cpp src/ReportPdf.h src/Checklist.h src/ServerSettings.h src/Theme.h src/AppStorage.h src/NetworkSecurity.h src/SafeStorage.h src/EvidenceMedia.h)
+if(LEM_AUTH_MODE STREQUAL "entra")
+ target_compile_definitions(Lem PRIVATE LEM_ENTRA_AUTH)
+endif()
 include(cmake/AndroidOpenSSL.cmake)
 lem_deploy_android_openssl(Lem)
 set_source_files_properties(qml/PhotoCropDialog.qml PROPERTIES QT_RESOURCE_ALIAS PhotoCropDialog.qml)
@@ -106,8 +114,8 @@ set_target_properties(Lem PROPERTIES MACOSX_BUNDLE TRUE WIN32_EXECUTABLE TRUE MA
 if(ANDROID)
  set_property(TARGET Lem PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
  # Preserve the R1 scroll fix; Android version codes increase for every release.
- set_property(TARGET Lem PROPERTY QT_ANDROID_VERSION_NAME "0.12.0")
- set_property(TARGET Lem PROPERTY QT_ANDROID_VERSION_CODE 199)
+ set_property(TARGET Lem PROPERTY QT_ANDROID_VERSION_NAME "0.13.0")
+ set_property(TARGET Lem PROPERTY QT_ANDROID_VERSION_CODE 201)
 endif()
 include(GNUInstallDirs)
 install(TARGETS Lem

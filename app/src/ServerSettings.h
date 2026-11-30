@@ -9,7 +9,7 @@
 // servers intact; only unmarked prototype aliases within our DNS suffix migrate.
 namespace ServerSettings {
 inline QString defaultUrl() {
-    return QStringLiteral("https://lem.rodrod.pt");
+    return QStringLiteral("https://app.loadingelectricmobility.com:4443");
 }
 inline void save(QSettings &settings, const QString &url) {
     settings.setValue("server", url);
@@ -27,13 +27,13 @@ inline QString load(QSettings &settings) {
     if (chosen.scheme() != "https" && !development)
         selected = defaultUrl();
     if (!settings.contains("serverSelectionSchema")) {
-        const QUrl current(defaultUrl()), previous(selected);
-        const auto suffix = current.host().mid(current.host().indexOf('.'));
+        const QUrl previous(selected);
+        const QString suffix = QStringLiteral(".rodrod.pt");
         // Earlier prototypes used another host under this project's DNS domain.
         // Bare HTTPS roots are managed aliases; custom domains/ports/paths remain.
         const bool managedAlias =
             previous.scheme() == "https" && previous.host().endsWith(suffix, Qt::CaseInsensitive) &&
-            previous.host().compare(current.host(), Qt::CaseInsensitive) != 0 &&
+            previous.host().compare("lem.rodrod.pt", Qt::CaseInsensitive) != 0 &&
             (previous.port() == -1 || previous.port() == 443) &&
             (previous.path().isEmpty() || previous.path() == "/") && previous.query().isEmpty() &&
             previous.fragment().isEmpty() && previous.userInfo().isEmpty();

@@ -11,7 +11,7 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     QTemporaryDir dir;
     QSettings settings(dir.path()+"/settings.ini",QSettings::IniFormat);
-    CHECK(ServerSettings::load(settings)=="https://lem.rodrod.pt");
+    CHECK(ServerSettings::load(settings)=="https://app.loadingelectricmobility.com:4443");
     settings.clear();settings.setValue("server","https://previous.rodrod.pt/");
     CHECK(ServerSettings::load(settings)==ServerSettings::defaultUrl());
     CHECK(settings.value("server").toString()==ServerSettings::defaultUrl());

@@ -30,8 +30,12 @@ namespace NetworkSecurity { struct FileBody; }
  * Network callbacks run on this object's thread. Worker tasks only handle copied
  * bytes/files; they must not modify this QObject or its JSON containers.
  */
+class QTcpServer;
+
 class Lem : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool waitingForMicrosoft READ waitingForMicrosoft NOTIFY changed)
+    Q_PROPERTY(bool entraAuth READ entraAuth CONSTANT)
     Q_PROPERTY(QString server READ server WRITE setServer NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QVariantMap operationStatus READ operationStatus NOTIFY operationChanged)
@@ -216,6 +220,15 @@ class Lem : public QObject {
     Q_INVOKABLE QString connectorText(QString text) const { return Checklist::connectorText(text); }
     Q_INVOKABLE void demo();
     Q_INVOKABLE void useDefaultServer();
+    static constexpr bool entraAuth() {
+#ifdef LEM_ENTRA_AUTH
+        return true;
+#else
+        return false;
+#endif
+    }
+    bool waitingForMicrosoft() const { return m_loginListener != nullptr; }
+    Q_INVOKABLE void cancelMicrosoftLogin();
     Q_INVOKABLE void login(QString email, QString password);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refresh();
@@ -487,6 +500,9 @@ class Lem : public QObject {
     void fetchPhotoForReport(QString reportId, QString photoId);
     void pumpPhotoBatch();
     void photoDownloadFinished(QString reportId, QString photoId, bool success);
+    void acceptLogin(QByteArray data);
+    void openMicrosoftLogin();
+    QTcpServer *m_loginListener = nullptr;
     friend struct LemReviewTest; // Isolated native regression harness; no public QML API.
     bool switchingBlocked(bool includeGroupCopy = true) const {
         return m_busy || m_contractExportJob || m_syncing || m_refreshing || !m_downloads.isEmpty() || downloadingPhotos() ||
