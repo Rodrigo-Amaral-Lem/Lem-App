@@ -88,7 +88,8 @@ inline QMap<QString, Assessment> calculate(const QJsonObject &answers, int versi
     return result;
 }
 
-inline QJsonObject apply(QJsonObject answers, bool offerSuggestions, int version = 7) {
+inline QJsonObject apply(QJsonObject answers, bool offerSuggestions, int version = 7,
+                         const QMap<QString, Assessment> &previousResults = {}) {
     const auto calculated = calculate(answers, version);
     const QString tripKey = version >= 8 ? "MAN.13" : "MAN.12";
     const QString earthKey = version >= 8 ? "MAN.20" : "MAN.18";
@@ -103,7 +104,10 @@ inline QJsonObject apply(QJsonObject answers, bool offerSuggestions, int version
             }
             answer["assessment"] = target.state;
             answer["auto_assessment"] = target.state;
-            if (offerSuggestions) suggest(answer, target.note);
+            // An unchanged result may have an empty note because the technician dismissed it.
+            const auto prior = previousResults.value(key);
+            if (offerSuggestions && (prior.state != target.state || prior.note != target.note))
+                suggest(answer, target.note);
         } else if (answer.contains("auto_assessment")) {
             // A reading disappeared. Keep any assessment the technician has since changed.
             if (answer["assessment"] == answer["auto_assessment"]) answer.remove("assessment");

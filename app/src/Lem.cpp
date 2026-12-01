@@ -1542,8 +1542,10 @@ void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
     const int version = m_template["version"].toInt();
     if (version >= 7 && valueChanged &&
         (key == "MAN.11" || key == (version >= 8 ? "MAN.13" : "MAN.12") ||
-         key == (version >= 8 ? "MAN.20" : "MAN.18")))
-        answers = MaintenanceRules::apply(answers, true, version);
+         key == (version >= 8 ? "MAN.20" : "MAN.18"))) {
+        const auto previousResults = MaintenanceRules::calculate(payload.value("answers").toObject(), version);
+        answers = MaintenanceRules::apply(answers, true, version, previousResults);
+    }
     payload["answers"] = answers;
     m_current["payload"] = payload;
     m_current["dirty"] = true;

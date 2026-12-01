@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Aplicação 0.13.0 · Edição 2.23 · 30 de novembro de 2026
+Android · Aplicação 0.14.0 · Edição 2.24 · 1 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. Utilize o toque para selecionar opções e deslize o dedo para percorrer as perguntas. O botão de retrocesso do sistema permite regressar ao ecrã anterior quando aplicável.
 
-Este manual descreve a versão 0.13.0 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
+Este manual descreve a versão 0.14.0 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -28,7 +28,7 @@ Este documento explica a aplicação. Os ensaios elétricos e os procedimentos d
 
 Ao criar um rascunho, o técnico ou administrador vê as **Notas** do PCVE ou da intervenção se houver texto. Com as notas vazias, abre diretamente o formulário. O técnico volta a ver as instruções ao reabrir o report. Escolha **Voltar ao report** para continuar ou consulte as notas no menu do report. A última leitura fica disponível sem rede, mesmo depois de o ID sair do contrato.
 
-O administrador pode abrir o ícone de notas junto à seta do cartão, escolher **Editar notas** e **Guardar**. Para apagar as notas, guarde o campo vazio. No Excel, uma célula **Notas** vazia também apaga a nota do ID. Omitir a coluna conserva o texto. Se a pré-visualização indicar uma fórmula por calcular, recalcule a folha e guarde o ficheiro antes de importar.
+O administrador pode abrir o ícone de notas junto à seta do cartão, escolher **Editar notas** e **Guardar**. Para apagar as notas, guarde o campo vazio. No Excel, uma célula **Notas** vazia também apaga a nota do ID. Omitir a coluna conserva o texto. Se a pré-visualização indicar uma fórmula por calcular, recalcule a folha e guarde o ficheiro antes de importar. Se uma célula apresentar um erro do Excel, como **#REF!**, corrija a célula indicada. O lote só é guardado quando todos os erros estiverem resolvidos.
 
 ## 02 Começar a utilizar a app
 
@@ -363,7 +363,7 @@ A limpeza não apaga os originais da galeria nem as evidências do servidor. Tra
 
 O nome dos ficheiros junta o ID do carregador e o nome do contrato no formato **ID_Contrato**. Fotografias e vídeos acrescentam o seu identificador. As datas constam do relatório.
 
-**PDF e ZIP sem rede:** são gerados no dispositivo se o relatório estiver fechado e tiver todas as evidências locais. Se faltarem ficheiros, a exportação usa o servidor e exige ligação, sessão iniciada e relatório sincronizado. Com ligação, a app confirma se o relatório foi substituído ou apagado antes de exportar. Confirme o conteúdo antes de o entregar.
+**PDF e ZIP sem rede:** são gerados no dispositivo se o relatório estiver fechado e tiver todas as evidências locais. Se faltarem ficheiros, a exportação usa o servidor e exige ligação, sessão iniciada e relatório sincronizado. Com ligação, a app confirma se o relatório foi substituído ou apagado antes de exportar. Num relatório corrigido que conserve uma assinatura antiga, o PDF identifica-a como **Assinatura histórica** e apresenta o nome e a data quando disponíveis. Confirme o conteúdo antes de o entregar.
 
 **Exportação de um contrato inteiro:** está disponível na app para desktop Windows/Linux. No Android, exporte cada report pelo respetivo menu.
 
@@ -415,7 +415,7 @@ N/A dispensa a fotografia, incluindo em **MAN.13 e MAN.14**, mas pode exigir uma
 
 ### Observações sugeridas ao selecionar N/A
 
-Ao selecionar N/A com a observação vazia, a app sugere os motivos abaixo. Confirme e adapte o texto à situação real. Ao mudar o estado da pergunta, a sugestão automática inalterada é removida. Ao tocar ou clicar dentro do campo para escrever, apenas o texto sugerido é apagado imediatamente; o campo de observação continua aberto e com o cursor ativo para escrever. Uma observação escrita ou modificada pelo utilizador mantém-se, mesmo que tenha o mesmo texto de uma sugestão. Esta regra aplica-se a todas as perguntas com observações sugeridas, incluindo as sugestões das medições. O botão de observação pede confirmação antes de apagar o texto, mesmo quando obrigatório. Nesse caso, o campo fica visível e vazio e impede a conclusão até ser preenchido. Em **QVE.03**, a observação é opcional.
+Ao selecionar N/A com a observação vazia, a app sugere os motivos abaixo. Confirme e adapte o texto à situação real. Ao mudar o estado da pergunta, a sugestão automática inalterada é removida. Ao tocar ou clicar dentro do campo para escrever, apenas o texto sugerido é apagado imediatamente; o campo de observação continua aberto e com o cursor ativo para escrever. Uma observação escrita ou modificada pelo utilizador mantém-se, mesmo que tenha o mesmo texto de uma sugestão. Esta regra aplica-se a todas as perguntas com observações sugeridas, incluindo as sugestões das medições. Depois de dispensar uma sugestão, alterar outra medição mantém o campo vazio se a avaliação e o motivo continuarem iguais. O botão de observação pede confirmação antes de apagar o texto, mesmo quando obrigatório. Nesse caso, o campo fica visível e vazio e impede a conclusão até ser preenchido. Em **QVE.03**, a observação é opcional.
 
 | Item | Sugestão editável |
 | --- | --- |

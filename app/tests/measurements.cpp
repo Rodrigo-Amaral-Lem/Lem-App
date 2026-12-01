@@ -90,15 +90,26 @@ int main(int argc,char **argv) {
     CHECK(answer("MAN.13")["notes"] == "");
     client.answer("MAN.13", "500", "");
     client.beginNotesEdit("MAN.13"); CHECK(answer("MAN.13")["notes"] == "");
+    client.answer("MAN.20", "51", "");
+    CHECK(answer("MAN.13")["notes"] == "");
+    CHECK(!answer("MAN.13").contains("suggested_notes"));
+    client.beginNotesEdit("MAN.20");
+    client.answer("MAN.13", "450", "");
+    CHECK(answer("MAN.20")["notes"] == "");
     client.answer("MAN.13", "500", "Observação do técnico");
     client.answer("MAN.13", "900", "Observação do técnico");
     CHECK(answer("MAN.13")["assessment"] == "OK" && answer("MAN.13")["notes"] == "Observação do técnico");
     client.answer("MAN.20", "51", ""); CHECK(answer("MAN.20")["assessment"] == "NOK");
     client.answer("MAN.11", "300", ""); CHECK(answer("MAN.20")["assessment"] == "OK");
     CHECK(answer("MAN.20")["notes"] == MaintenanceRules::earthHighNote());
+    client.beginNotesEdit("MAN.20");
+    client.answer("MAN.13", "250", "");
+    CHECK(answer("MAN.20")["assessment"] == "OK" && answer("MAN.20")["notes"] == "");
     client.answer("MAN.11", "0", ""); CHECK(!answer("MAN.20").contains("assessment"));
     CHECK(answer("MAN.20")["notes"] == "");
     client.answer("MAN.11", "300", "");
+    CHECK(answer("MAN.20")["notes"] == MaintenanceRules::earthHighNote());
+    client.answer("MAN.13", "900", "");
     client.setAssessment("MAN.13", "OK"); CHECK(answer("MAN.13")["assessment"] == "NOK");
 
     client.answer("MAN.12", "999999", "");
@@ -125,7 +136,18 @@ int main(int argc,char **argv) {
     const auto file=root.filePath("meter.png"); CHECK(photo.save(file));
     client.attach("MAN.07",QUrl::fromLocalFile(file));
     client.attach("MAN.13",QUrl::fromLocalFile(file));
+    client.answer("MAN.11", "1000", "");
+    client.answer("MAN.13", "500", "");
+    client.beginNotesEdit("MAN.13");
+    client.answer("MAN.20", "25", "");
+    client.answer("MAN.20", "NA", "Teste não aplicável");
+    client.finish();
+    CHECK(client.current()["status"] == "draft");
+    CHECK(client.message().contains(QStringLiteral("MAN.13: falta observação")));
+    const auto customNote = QStringLiteral("Ângulo checked; ligação corrigida");
+    client.answer("MAN.13", "500", customNote);
     client.finish(); CHECK(client.current()["status"]=="closed");
+    CHECK(answer("MAN.13")["notes"] == customNote);
     CHECK(client.current()["payload"].toMap()["answers"].toMap()["MAN.07"].toMap()["value"]=="206,99 V");
     CHECK(client.current()["payload"].toMap()["answers"].toMap()["MAN.20"].toMap()["value"]==QStringLiteral("Não Aplicável"));
     if(argc>2) {
