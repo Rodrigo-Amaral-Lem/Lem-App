@@ -1,12 +1,40 @@
 # Build and release the client
 
-This guide describes the current `0.14.0` source. Run all commands from the **App repository
+This guide describes the current `0.15.0-rc.1` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The current app is **0.14.0** and the minimum client is **0.12.1** for Entra and **0.11.2** for legacy, with Android code **202** and checklist **8**. Removing a restored contract ID requires the membership revision supplied by the current client. The server explains the required update at login and on authenticated requests. Clients on 0.11.2 can continue working with an update notice. Update the API policy before distributing the app and install over the existing profile to retain local reports.
+The current app is **0.15.0-rc.1** and the minimum client is **0.12.1** for Entra and **0.11.2** for legacy, with Android code **204** and checklist **8**. Removing a restored contract ID requires the membership revision supplied by the current client. The server explains the required update at login and on authenticated requests. Clients on 0.11.2 can continue working with an update notice. Update the API policy before distributing the app and install over the existing profile to retain local reports.
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
+
+## Publish a GitHub Release
+
+Rodrigo chooses the publication date. Preparing files is local and can be rehearsed offline once build dependencies are present. The App repository is public. Clients read its [Releases API](https://docs.github.com/en/rest/releases/releases#list-releases) anonymously and open an individual GitHub asset only when the user chooses **Descarregar**. No GitHub token belongs in the client or in a release asset.
+
+1. Choose the supported platforms and authentication variants. Set the numeric project version and align the server deployment policy following the [version policy](../../Common/docs/maintenance.md#version-policy). For a development trial add a SemVer suffix such as `rc.2`. Use a new version for every published binary change. Every APK in one release has the same code. Each subsequent release, including a final after an RC, must exceed the highest Android code already distributed. Keep a record of the code with the release notes.
+2. Build from the reviewed App revision in separate directories for each variant. Keep the successful receipts. For example, these produce the Windows legacy and Android Entra variants of a preview (set the two output paths and the next code first). For a stable build omit `-Prerelease` and `--prerelease`.
+
+   ```powershell
+   ./tools/build-standalone.ps1 -AuthMode legacy -Prerelease rc.2 -BuildDirectory $windowsBuild
+   python tools/android.py build --auth-mode entra --abi arm64-v8a --build-type Release --prerelease rc.2 --version-code $nextCode --build-dir $androidBuild
+   ```
+
+   On Linux or macOS build in Release configuration using the native kit and the installation instructions below. Set `-DLEM_AUTH_MODE` and, for a preview, `-DLEM_PRERELEASE=rc.2` at configure time. Run `python tools/package_desktop.py <build> <new-package-directory>` on that host. Linux packages use a tar.gz containing the install tree and require the matching runtime libraries. On macOS sign the app using the organisation's distribution process before packaging and verify Gatekeeper on the intended machines. The helper emits `desktop-package.json`. Test each final deliverable on the intended OS and architecture before selecting it for publication.
+3. Inspect the local plan, then prepare into a new directory. Supply the actual previous highest code. The tool checks versions, variants and build hashes, verifies the portable EXE receipt and signs each release APK with the TEC001 signer. It refuses to overwrite an existing output. Use PowerShell 7 on TEC001 for APK preparation.
+
+   ```powershell
+   $receipts = @("$windowsBuild/build-result.json", "$androidBuild/lem-apk.json")
+   python tools/prepare_release.py --previous-android-code $previousCode @receipts
+   python tools/prepare_release.py --previous-android-code $previousCode --signer $lemSigner --output $newAssets @receipts
+   ```
+
+   Attach the files exactly as named, including `SHA256SUMS.txt`. Examples for `v1.2.0-rc.2` are `LEM-1.2.0-rc.2-windows-x86_64-legacy.exe` and `LEM-1.2.0-rc.2-android-arm64-v8a-entra.apk`. Each asset must be the compiled auth variant and target ABI in its name. Linux and macOS use `linux-<arch>-<auth>.tar.gz` and `macos-<arch>-<auth>.dmg` after the version. An omitted variant will receive no link to another variant.
+4. Verify the files and hashes, the APK certificate and install-over-existing behaviour. Write user-readable release notes in the GitHub release body, including compatibility, minimum server/client versions, the Android code and any legal revision. For this change the bilingual Privacy Notice dated **2026-12-03** describes automatic GitHub checks and user-initiated downloads. Both legal PDFs remain available offline.
+5. When ready, Rodrigo creates the signed commits and tag `v<full-version>` on the verified revision and pushes them. In **GitHub → Releases → Draft a new release**, choose the existing tag, add the notes and verified assets, and select **Set as a pre-release** for development builds. On a stable version leave the box clear. Review the draft, then use **Publish release** when distribution should start. A tag or commit alone triggers no publication. Treat published tags and assets as immutable.
+6. Verify anonymous access to the release list and downloads for the chosen platforms. The app scans all release pages by semantic precedence, checks at launch and every six hours while running, and ignores drafts. **Releases** is the default channel. In **Conta e ligação**, tapping **Usar servidor Lem** ten times reveals **Incluir pré-releases**. **Lembretes semanais de atualização** controls repeats. New versions still receive a first notice. **Ver atualização** reopens the current notice. The server independently enforces its compatibility window at login and on authenticated requests.
+
+A rehearsal stops after step 4, using a local catalogue and local output files. Publication only requires variants Rodrigo actually intends to distribute.
 
 ## Authentication build
 
@@ -231,8 +259,7 @@ distribution's Android udev rules if it reports insufficient permissions). Multi
 force a version downgrade or rebuild automatically. If using a custom build directory/ABI, pass
 the same options to both commands. Deployment checks the APK against the successful build receipt;
 a failed subsequent build invalidates that receipt. Signing/version conflicts stop deployment.
-Debug signing keys are machine-specific: use the same key as the installed app when updating it
-from another computer; do not uninstall to work around a mismatch while reports are pending.
+On TEC001 sign the build output with Rodrigo Amaral's permanent LEM identity, verify the certificate, then pass the signed file to `deploy --apk`. Preserve drafts by installing over the existing installation.
 
 In WSL, build on the Linux filesystem for better I/O performance. WSL does not automatically expose
 Windows USB devices: attach the phone using USB passthrough, or run the Windows `deploy --apk PATH`
@@ -258,7 +285,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, version name `0.14.0`, and version code **202**.
+currently declares package ID `pt.lem.app`, version name `0.15.0-rc.1`, and version code **204**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

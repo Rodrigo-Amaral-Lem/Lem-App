@@ -12,6 +12,7 @@ import os, sys, json, copy, re
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["QT_QUICK_BACKEND"] = "software"
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QTimer, Qt, QPoint, QMetaObject
+from PySide6.QtCore import QSettings
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QGuiApplication, QPalette, QColor, QImage
 from PySide6.QtQml import QQmlApplicationEngine, QQmlExpression, QQmlEngine
@@ -22,6 +23,10 @@ import tempfile
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PREVIEW_DIR = Path(tempfile.mkdtemp(prefix="lem-tabs-"))
 app = QGuiApplication(sys.argv)
+app.setOrganizationName("LEM UI tests")
+app.setApplicationName("Test client")
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(PREVIEW_DIR))
 app.setApplicationVersion("0.1.32")
 QQuickStyle.setStyle("Fusion")
 app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
@@ -32,6 +37,7 @@ for role in [QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.Co
     p.setColor(role, QColor("#ffffff"))
 app.setPalette(p)
 values = {
+    "legalDocumentRevision": {},
     "desktopCorrections": True,
     "desktopExports": True,
     "desktopStationManagement": False,

@@ -1,6 +1,6 @@
 # LEM App
 
-The Qt client for charger maintenance reports. Version **0.14.0** uses checklist **8** and supports Entra and legacy builds. Select the build for your server when installing or updating.
+The Qt client for charger maintenance reports. Version **0.15.0-rc.1** uses checklist **8** and supports Entra and legacy builds. Select the build for your server when installing or updating.
 
 ## Start here
 

@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Aplicação 0.14.0 · Edição 2.24 · 1 de dezembro de 2026
+Android · Aplicação 0.15.0-rc.1 · Edição 2.25 · 3 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. Utilize o toque para selecionar opções e deslize o dedo para percorrer as perguntas. O botão de retrocesso do sistema permite regressar ao ecrã anterior quando aplicável.
 
-Este manual descreve a versão 0.14.0 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
+Este manual descreve a versão 0.15.0-rc.1 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -47,6 +47,14 @@ Instale a versão disponibilizada pela Lem. Tenha as credenciais da sua conta e 
 Ao fechar e reabrir a app, a sessão é retomada quando o servidor a confirma. Se estiver sem rede, pode continuar a usar os dados locais enquanto a app aguarda ligação. A sessão dura até oito horas em Entra e até 365 dias em legacy. A administração pode revogá-la antes. Num dispositivo partilhado, escolha **Terminar sessão** quando acabar.
 
 Na edição Entra, o administrador abre **Gestão → Contas e acessos**, introduz o email e escolhe **Criar técnico**. O acesso aos contratos é atribuído separadamente.
+
+### Consultar documentos e atualizações
+
+Em **Conta e ligação**, escolha **Ver Termos de Utilização** ou **Ver Aviso de Privacidade**. Os dois PDFs incluem português e inglês e podem ser abertos antes do início de sessão ou sem rede, com o leitor de PDF do dispositivo. Quando a app inclui uma revisão, **Novos documentos legais · Consultar** mostra o resumo. **Marcar aviso como visto** dispensa o aviso dessa revisão.
+
+A app procura novas versões no GitHub ao arrancar e a cada seis horas enquanto estiver aberta. O canal **Releases** apresenta versões estáveis. Nos ensaios de desenvolvimento, a opção **Incluir pré-releases** do menu de diagnóstico acrescenta versões de teste à pesquisa. A app escolhe a versão mais recente adequada ao dispositivo e ao método de autenticação.
+
+O aviso mostra a versão instalada, a disponível e as alterações. **Descarregar** abre o ficheiro de distribuição. Para rever o aviso, abra **Conta e ligação → Ver atualização**. Se desligar **Lembretes semanais de atualização**, continua a receber o primeiro aviso de cada nova versão. Quando o servidor exige uma versão superior, o aviso indica o mínimo necessário para voltar a entrar.
 
 ### Alterar a minha password (legacy)
 

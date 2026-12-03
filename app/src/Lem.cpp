@@ -18,7 +18,7 @@
 #include "ReportBundle.h"
 #include <QTemporaryDir>
 #include "ReportNaming.h"
-#include <QVersionNumber>
+#include "ReleaseVersion.h"
 #include <QDesktopServices>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -742,14 +742,14 @@ bool Lem::applyClientPolicy(const QJsonObject &policy) {
     const auto current = QCoreApplication::applicationVersion();
     const auto minimum = policy["minimum_version"].toString();
     const auto latest = policy["latest_version"].toString();
-    const auto low = QVersionNumber::fromString(minimum), high = QVersionNumber::fromString(latest);
-    const auto version = QVersionNumber::fromString(current);
-    const bool inRange = version >= low && version <= high;
+    const auto low = ReleaseVersion::parse(minimum), high = ReleaseVersion::parse(latest);
+    const auto version = ReleaseVersion::parse(current);
+    const bool inRange = version && low && high && version->compare(*low) >= 0 && version->compare(*high) <= 0;
     if (policy["policy_version"].toInt() != 1 || policy["current_version"].toString() != current ||
-        !pattern.match(current).hasMatch() || !pattern.match(minimum).hasMatch() ||
-        !pattern.match(latest).hasMatch() || low > high || !policy["compatible"].isBool() ||
+        !version || !pattern.match(minimum).hasMatch() ||
+        !pattern.match(latest).hasMatch() || !low || !high || low->compare(*high) > 0 || !policy["compatible"].isBool() ||
         policy["compatible"].toBool() != inRange || !policy["update_available"].isBool() ||
-        policy["update_available"].toBool() != (inRange && version < high)) {
+        policy["update_available"].toBool() != (inRange && version->compare(*high) < 0)) {
         m_clientCompatibility = {
             {"checked", false},
             {"compatible", false},
@@ -771,6 +771,17 @@ void Lem::rejectIncompatibleReply(const QByteArray &body) {
     clearSession();
     applyClientPolicy(QJsonDocument::fromJson(body).object()["detail"].toObject());
     emit changed();
+}
+
+void Lem::checkStartupClientPolicy() {
+    // Restored sessions validate through the catalogue. A signed-out check must never
+    // alter credentials or supersede a later login, server selection or policy response.
+    if (sessionPending() || authenticated() || m_server.startsWith("demo:")) return;
+    const auto server = m_server;
+    request("GET", "/api/client-compatibility", {}, [this, server](QByteArray data) {
+        if (m_server == server && !sessionPending() && !authenticated() && !m_busy && m_clientCompatibility.isEmpty())
+            applyClientPolicy(QJsonDocument::fromJson(data).object());
+    }, "application/json", [](int, QString) {});
 }
 
 void Lem::checkRestoredClientPolicy() {
@@ -2759,6 +2770,46 @@ bool Lem::prepareExport(QString kind) {
     }
     return false;
 }
+
+QVariantMap Lem::legalDocumentRevision() const {
+    QFile history(QStringLiteral(":/legal/revisions.json"));
+    if (!history.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(history.readAll()).array().at(0).toObject().toVariantMap();
+}
+
+QString Lem::openLegalDocument(const QString &document) {
+    QString filename;
+    if (document == "terms")
+        filename = QStringLiteral("LEM-Terms-of-Use-PT-EN.pdf");
+    else if (document == "privacy")
+        filename = QStringLiteral("LEM-Privacy-Notice-PT-EN.pdf");
+    else
+        return QStringLiteral("Documento desconhecido.");
+
+    QFile source(QStringLiteral(":/legal/") + filename);
+    if (!source.open(QIODevice::ReadOnly))
+        return QStringLiteral("Não foi possível ler o documento incluído na app.");
+    const QByteArray pdf = source.readAll();
+    if (source.error() != QFileDevice::NoError || pdf.isEmpty())
+        return QStringLiteral("Não foi possível ler o documento incluído na app.");
+
+    // Platform PDF readers need a local file. Update it atomically from this build's resource.
+    const QDir directory(QDir(m_root).filePath(QStringLiteral("legal")));
+    const QString path = directory.filePath(filename);
+    QFile existing(path);
+    if (!existing.open(QIODevice::ReadOnly) || existing.readAll() != pdf) {
+        existing.close();
+        QSaveFile file(path);
+        if (!directory.mkpath(".") || !file.open(QIODevice::WriteOnly) ||
+            file.write(pdf) != pdf.size() || !file.commit())
+            return QStringLiteral("Não foi possível preparar o PDF neste dispositivo.");
+    }
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+        return QStringLiteral("Não foi possível abrir o PDF. Verifique se tem um leitor de PDF instalado.");
+    return {};
+}
+
 void Lem::exportSaved(const QString &kind, const QUrl &target, bool local) {
     QString message =
         (local ? (kind == "recovery" ? "Cópia de recuperação guardada: " : kind == "bundle" ? "ZIP exportado localmente: " : "PDF exportado localmente: ") : "Exportado: ") + target.toDisplayString();

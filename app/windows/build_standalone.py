@@ -451,6 +451,7 @@ class Builder:
                 self.say('[1-3/6] Reuse installed static Qt (read-only)')
             args = ['-S', APP, '-B', self.build, '-G', 'Ninja', cmake_path('CMAKE_PREFIX_PATH', self.prefix),
                     '-DCMAKE_BUILD_TYPE=Release', '-DLEM_WINDOWS_STANDALONE=ON', '-DLEM_BUILD_TESTS=OFF',
+                    f'-DLEM_AUTH_MODE={self.args.auth_mode}', f'-DLEM_PRERELEASE={self.args.prerelease}',
                     cmake_path('Python3_EXECUTABLE', sys.executable), cmake_path('CMAKE_MAKE_PROGRAM', self.ninja),
                     cmake_path('CMAKE_CXX_COMPILER', self.compiler)]
             if self.args.compiler == 'MSVC':
@@ -482,13 +483,18 @@ class Builder:
             isolated.update(QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1',
                             QT_QPA_FONTDIR=str(Path(system) / 'Fonts'))
             self.run([output, '--smoke-test'], cwd=portable, env=isolated, timeout=30)
-            (self.build / 'build-result.json').write_text(json.dumps({**self.plan(), 'verified': True}, indent=2), encoding='utf-8')
+            metadata = json.loads((self.build / 'lem-release.json').read_text(encoding='utf-8'))
+            receipt = {**self.plan(), **metadata, 'platform': 'windows-x86_64', 'verified': True,
+                       'sha256': hashlib.sha256(output.read_bytes()).hexdigest()}
+            (self.build / 'build-result.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
             self.say(f'Ready: {self.output_directory / "portable/Lem.exe"}')
         self.log = None
 
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument('--auth-mode', choices=('entra', 'legacy'), default='entra')
+    result.add_argument('--prerelease', default='')
     for name in ('qt-prefix', 'qt-source', 'qt-build', 'qt-root', 'toolchain-bin', 'build-directory'):
         result.add_argument('--' + name)
     result.add_argument('--compiler', choices=('MinGW', 'MSVC'), default='MinGW')

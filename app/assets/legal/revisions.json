@@ -1,0 +1,14 @@
+[
+  {
+    "version": "2026-12-03",
+    "summary": "Aviso de Privacidade revisto: explica a consulta automática de versões no GitHub e o download a pedido. Para aprovação.",
+    "terms": "90c7075e96b9514d9c7418595cfb92d26f4b7b4013314daf02489660ae63a7b8",
+    "privacy": "f67c1eb0e32333c3a730f1b0a45df9691b1e11fac6a32b7686c79b481c9ef765"
+  },
+  {
+    "version": "2026-11-30",
+    "summary": "Primeira edição na app dos Termos de Utilização e do Aviso de Privacidade, em português e inglês. Ambos os documentos estão para aprovação.",
+    "terms": "90c7075e96b9514d9c7418595cfb92d26f4b7b4013314daf02489660ae63a7b8",
+    "privacy": "da555452cc9d0a85e31f6443c1b29f9ee99aff5905f7a9ae500e55120f6fa104"
+  }
+]

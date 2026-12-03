@@ -19,6 +19,7 @@
 #endif
 #include "Lem.h"
 #include "Theme.h"
+#include "ReleaseUpdates.h"
 #include "AppStorage.h"
 #ifdef Q_OS_WIN
 #include "WindowsBackground.h"
@@ -41,7 +42,7 @@ int main(int argc, char **argv) {
     app.setOrganizationName("Lem");
     app.setApplicationName("Lem");
     app.setApplicationDisplayName("Lem");
-    app.setApplicationVersion("0.14.0");
+    app.setApplicationVersion(LEM_VERSION_NAME);
 #ifdef Q_OS_ANDROID
     // Keep evidence if a platform window closure ends the process again.
     QObject::connect(&app, &QGuiApplication::lastWindowClosed, &app, []() {
@@ -99,7 +100,25 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
-    Lem lem(smoke || screenshot ? temp.path() : AppStorage::prepare());
+    const auto storage = smoke || screenshot ? temp.path() : AppStorage::prepare();
+    Lem lem(storage);
+#ifdef LEM_RELEASE_PLATFORM
+    const QString platform = QStringLiteral(LEM_RELEASE_PLATFORM);
+#else
+    const QString platform;
+#endif
+    ReleaseUpdates releases(storage + "/release-updates.ini", platform, QStringLiteral(LEM_RELEASE_AUTH),
+                            QUrl("https://api.github.com/repos/Rodrigo-Amaral-Lem/Lem-App/releases"));
+    const auto applyPolicy = [&] { releases.setPolicy(lem.clientCompatibility(), lem.server()); };
+    QObject::connect(&lem, &Lem::compatibilityChanged, &releases, applyPolicy);
+    applyPolicy();
+    QTimer releaseTimer;
+    if (!smoke && !screenshot) {
+        QObject::connect(&releaseTimer, &QTimer::timeout, &releases, &ReleaseUpdates::refresh);
+        releaseTimer.start(6 * 60 * 60 * 1000);
+        QTimer::singleShot(0, &lem, &Lem::checkStartupClientPolicy);
+        QTimer::singleShot(0, &releases, &ReleaseUpdates::refresh);
+    }
     if (smoke || app.arguments().contains("--demo"))
         lem.demo();
     QQmlApplicationEngine engine;
@@ -110,6 +129,7 @@ int main(int argc, char **argv) {
 #endif
     if (smoke || app.arguments().contains("--screenshot"))
         engine.setInitialProperties({{"splashActive", false}});
+    engine.rootContext()->setContextProperty("releaseUpdates", &releases);
     engine.rootContext()->setContextProperty("lem", &lem);
     engine.rootContext()->setContextProperty("qtRuntimeVersion", QString::fromLatin1(qVersion()));
     bool warnings = false;

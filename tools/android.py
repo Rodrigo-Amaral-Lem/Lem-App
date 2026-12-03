@@ -541,21 +541,24 @@ class Android:
         self.qt()
         self.env["QT_HOST_PATH"] = str(self.host)
         config = {"source": str(REPO), "host": str(self.host), "qt": str(self.target), "sdk": str(self.sdk),
-                  "ndk": str(self.ndk), "abi": self.args.abi, "type": "Debug", "cmake": str(self.cmake),
+                  "ndk": str(self.ndk), "abi": self.args.abi, "type": self.args.build_type, "cmake": str(self.cmake),
                   "ninja": str(self.ninja), "openssl": str(self.openssl_root), "java": self.env["JAVA_HOME"]}
         self.guard_build(self.build, config)
         self.run([self.cmake, "-S", REPO / "app", "-B", self.build, "-G", "Ninja",
                   f"-DCMAKE_MAKE_PROGRAM={self.ninja}", f"-DCMAKE_TOOLCHAIN_FILE={self.target}/lib/cmake/Qt6/qt.toolchain.cmake",
-                  f"-DLEM_AUTH_MODE={self.args.auth_mode}", f"-DQT_HOST_PATH={self.host}", f"-DANDROID_SDK_ROOT={self.sdk}", f"-DANDROID_NDK_ROOT={self.ndk}",
-                  f"-DANDROID_ABI={self.args.abi}", "-DANDROID_PLATFORM=android-28", "-DCMAKE_BUILD_TYPE=Debug",
+                  f"-DLEM_AUTH_MODE={self.args.auth_mode}", f"-DLEM_PRERELEASE={self.args.prerelease}",
+                  f"-DLEM_VERSION_CODE={self.args.version_code}" if self.args.version_code is not None else "-ULEM_VERSION_CODE",
+                  f"-DQT_HOST_PATH={self.host}", f"-DANDROID_SDK_ROOT={self.sdk}", f"-DANDROID_NDK_ROOT={self.ndk}",
+                  f"-DANDROID_ABI={self.args.abi}", "-DANDROID_PLATFORM=android-28", f"-DCMAKE_BUILD_TYPE={self.args.build_type}",
                   "-DQT_USE_TARGET_ANDROID_BUILD_DIR=ON", f"-DQT_ANDROID_SDK_BUILD_TOOLS_REVISION={BUILD_TOOLS}",
                   f"-DLEM_ANDROID_OPENSSL_ROOT={self.openssl_root}", "-DLEM_BUILD_TESTS=OFF", "-DLEM_WINDOWS_STANDALONE=OFF"])
         self.run([self.cmake, "--build", self.build, "--target", "apk", "--parallel", self.args.jobs])
-        candidates = list(self.build.glob("android-build*/build/outputs/apk/debug/*.apk"))
+        candidates = list(self.build.glob(f"android-build*/build/outputs/apk/{self.args.build_type.lower()}/*.apk"))
         if len(candidates) != 1:
-            raise ToolError(f"Expected one debug APK, found {len(candidates)} under {self.build}.")
+            raise ToolError(f"Expected one {self.args.build_type} APK, found {len(candidates)} under {self.build}.")
         apk = candidates[0].resolve()
-        write_json(self.receipt, {"apk": str(apk), "sha256": digest(apk), "abi": self.args.abi, "config": config})
+        write_json(self.receipt, {**read_json(self.build / "lem-release.json"), "apk": str(apk), "sha256": digest(apk),
+                                  "abi": self.args.abi, "config": config})
         print(f"\nAPK ready: {apk}\nDeploy with the same --build-dir and --abi options.", flush=True)
 
     def deploy(self):
@@ -585,6 +588,9 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("command", choices=("build", "deploy"))
     p.add_argument("--auth-mode", choices=("entra", "legacy"), default="entra", help="Authentication provider compiled into the app")
+    p.add_argument("--prerelease", default="", help="SemVer prerelease identifiers, for example rc.2")
+    p.add_argument("--version-code", type=int, help="Positive Android release code, including previews")
+    p.add_argument("--build-type", choices=("Debug", "Release"), default="Debug")
     p.add_argument("--abi", choices=tuple(ABIS), default="arm64-v8a")
     p.add_argument("--build-dir", help="App build/output directory; default App/build/android-<ABI>")
     p.add_argument("--qt-root", help="Qt installation root; default C:\\Qt or ~/Qt")

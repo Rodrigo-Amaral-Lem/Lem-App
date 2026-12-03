@@ -13,6 +13,7 @@ import QtQuick.Window
 import QtQuick.Controls.Basic as Base
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtCore as Core
 import "Measurements.js" as Measurements
 
 ApplicationWindow {
@@ -150,6 +151,21 @@ ApplicationWindow {
         // Snapshot before a modal changes focus/interaction; never include report/user data.
         capturePageDiagnostic();
         loginDialog.open();
+    }
+    Core.Settings {
+        id: legalNotices
+        category: "LegalDocumentNotices"
+        property var seen: ({})
+    }
+    readonly property var legalRevision: lem.legalDocumentRevision
+    readonly property string legalRevisionKey: [legalRevision.version, legalRevision.terms, legalRevision.privacy].join("/")
+    readonly property string legalReaderKey: Qt.md5(lem.server + "\n" + (lem.user.id || "guest"))
+    readonly property bool legalNoticePending: !!legalRevision.version && legalNotices.seen[legalReaderKey] !== legalRevisionKey
+    function openLegalNotice() {
+        openAccount();
+        Qt.callLater(function() {
+            loginScroll.contentY = Math.max(0, Math.min(legalSection.y, loginForm.implicitHeight - loginScroll.height));
+        });
     }
     property bool splashActive: true
     readonly property var reportBrandCatalogue: lem.reportBrands()
@@ -1970,6 +1986,12 @@ ApplicationWindow {
                     surface: demoSession ? "#e5eef9" : lem.authenticated ? "#e2f2ec" : "#fff0cd"
                     edge: demoSession ? "#254f87" : lem.authenticated ? "#4e9987" : "#b37b20"
                 }
+            }
+            UiButton {
+                Layout.fillWidth: true
+                visible: win.legalNoticePending && win.page === "catalog"
+                text: "Novos documentos legais · Consultar"
+                onClicked: win.openLegalNotice()
             }
         }
     }
@@ -4353,6 +4375,7 @@ ApplicationWindow {
     Dialog {
         id: loginDialog
         objectName: "accountDialog"
+        property string documentError: ""
         palette: lightPalette
         background: Rectangle {
             color: "#ffffff"
@@ -4363,6 +4386,7 @@ ApplicationWindow {
         title: "Conta e ligação"
         onClosed: {
             passwordField.clear();
+            documentError = "";
             win.debugTapCount = 0;
             debugTapTimer.stop();
         }
@@ -4411,6 +4435,27 @@ ApplicationWindow {
                     color: win.mutedInk
                     width: parent.width
                     wrapMode: Text.Wrap
+                }
+                CheckBox {
+                    visible: win.debugToolsEnabled && !!win.updater
+                    text: "Incluir pré-releases"
+                    checked: win.updater ? win.updater.includePre : false
+                    onToggled: win.updater.includePre = checked
+                }
+                UiLabel {
+                    text: "Canal: " + (win.updater && win.updater.includePre ? "Releases e pré-releases" : "Releases")
+                    color: win.mutedInk
+                }
+                CheckBox {
+                    text: "Lembretes semanais de atualização"
+                    checked: win.updater ? win.updater.weekly : true
+                    onToggled: win.updater.weekly = checked
+                }
+                UiButton {
+                    text: "Ver atualização"
+                    visible: !!(win.releaseNotice.version || win.releaseNotice.warning)
+                    width: parent.width
+                    onClicked: versionDialog.open()
                 }
                 UiLabel {
                     id: accountVersionStatus
@@ -4552,6 +4597,46 @@ ApplicationWindow {
                     }
                 }
                 UiLabel {
+                    id: legalSection
+                    text: "Documentos legais · " + (win.legalRevision.version || "")
+                    font.bold: true
+                    color: win.brandPrimary
+                    topPadding: 12
+                }
+                UiButton {
+                    text: "Ver Termos de Utilização"
+                    width: parent.width
+                    onClicked: loginDialog.documentError = lem.openLegalDocument("terms")
+                }
+                UiButton {
+                    text: "Ver Aviso de Privacidade"
+                    width: parent.width
+                    onClicked: loginDialog.documentError = lem.openLegalDocument("privacy")
+                }
+                UiLabel {
+                    text: win.legalRevision.summary || ""
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                }
+                UiButton {
+                    visible: win.legalNoticePending
+                    text: "Marcar aviso como visto"
+                    width: parent.width
+                    onClicked: {
+                        const seen = Object.assign({}, legalNotices.seen);
+                        seen[win.legalReaderKey] = win.legalRevisionKey;
+                        legalNotices.seen = seen;
+                        legalNotices.sync();
+                    }
+                }
+                UiLabel {
+                    visible: loginDialog.documentError.length > 0
+                    text: loginDialog.documentError
+                    color: win.danger
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                }
+                UiLabel {
                     text: "Dados neste dispositivo"
                     font.bold: true
                     color: win.brandPrimary
@@ -4586,50 +4671,88 @@ ApplicationWindow {
         }
     }
 
-    // Version notices are separate from transient operation feedback, so catalogue
-    // refresh messages cannot erase an update reminder or a blocked-login reason.
-    property string versionNoticeKey: ""
+    property var updater: typeof releaseUpdates !== "undefined" ? releaseUpdates : null
+    readonly property var releaseNotice: updater ? updater.notice : ({})
+    function presentUpdate() {
+        if (!updater || splashActive || !visible || !active) return;
+        if (!releaseNotice.version && !releaseNotice.warning) {
+            versionDialog.close();
+        } else if (updater.due()) {
+            if (versionDialog.opened) updater.shown();
+            else versionDialog.open();
+        }
+    }
+    Connections {
+        target: win.updater
+        function onChanged() { Qt.callLater(win.presentUpdate); }
+    }
+    Connections {
+        target: win
+        function onSplashActiveChanged() { Qt.callLater(win.presentUpdate); }
+        function onActiveChanged() { Qt.callLater(win.presentUpdate); }
+    }
     Dialog {
         id: versionDialog
         objectName: "versionDialog"
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(win.width - 24, 440)
+        width: Math.min(win.width - 24, 450)
+        height: Math.min(win.height - 24, implicitHeight)
         modal: true
-        title: lem.clientCompatibility.compatible ? "Atualização disponível" : "Atualização necessária"
-        ColumnLayout {
-            width: parent.width
-            UiLabel {
-                id: versionNoticeLabel
-                objectName: "versionNotice"
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: lem.clientCompatibility.message || ""
-            }
-            UiButton {
-                objectName: "versionDownloadButton"
-                text: "Como atualizar"
-                visible: !!lem.clientCompatibility.update_url
-                Layout.fillWidth: true
-                onClicked: Qt.openUrlExternally(lem.clientCompatibility.update_url)
-            }
-            UiButton {
-                text: lem.clientCompatibility.compatible ? "Continuar" : "Fechar"
-                Layout.fillWidth: true
-                onClicked: versionDialog.close()
+        title: win.releaseNotice.required ? "Atualização necessária" :
+               win.releaseNotice.ahead ? "Versão incompatível" : "Atualização disponível"
+        onOpened: if (win.updater) win.updater.shown()
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+            implicitHeight: versionInfo.implicitHeight
+            Column {
+                id: versionInfo
+                width: parent.width
+                spacing: 8
+                UiLabel {
+                    width: parent.width
+                    visible: !!text
+                    font.bold: true
+                    color: win.danger
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: win.releaseNotice.warning || ""
+                }
+                UiLabel {
+                    width: parent.width
+                    objectName: "versionNotice"
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: "Versão instalada: " + Qt.application.version +
+                          (win.releaseNotice.version ? "\nVersão disponível: " + win.releaseNotice.version : "")
+                }
+                UiLabel {
+                    width: parent.width
+                    visible: !!win.releaseNotice.version
+                    font.bold: true
+                    text: "O que mudou"
+                }
+                UiLabel {
+                    width: parent.width
+                    visible: !!text
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: win.releaseNotice.notes || ""
+                }
             }
         }
-    }
-    Connections {
-        target: lem
-        function onCompatibilityChanged() {
-            const policy = lem.clientCompatibility;
-            const key = JSON.stringify(policy);
-            if (key === win.versionNoticeKey)
-                return;
-            win.versionNoticeKey = key;
-            if (policy.message && (!policy.compatible || policy.update_available))
-                versionDialog.open();
+        footer: DialogButtonBox {
+            UiButton {
+                objectName: "versionDownloadButton"
+                visible: !!win.releaseNotice.url
+                text: "Descarregar"
+                onClicked: Qt.openUrlExternally(win.releaseNotice.url)
+            }
+            UiButton {
+                text: "Fechar"
+                onClicked: versionDialog.close()
+            }
         }
     }
     // Reconcile backend feedback with navigation state; dialogs never own durable report state.

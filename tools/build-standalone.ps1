@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [string]$QtPrefix, [switch]$BuildQt, [string]$QtSource, [string]$QtBuild,
-    [string]$QtRoot,
+    [string]$QtRoot, [ValidateSet('entra','legacy')][string]$AuthMode = 'entra', [string]$Prerelease,
     [ValidateSet('MinGW','MSVC')][string]$Compiler = 'MinGW',
     [string]$ToolchainBin, [string]$BuildDirectory,
     [ValidateRange(1,128)][int]$Jobs = 4, [switch]$Plan
@@ -40,7 +40,8 @@ if (-not $python) {
     }
 }
 if (-not $python) { throw 'Python 3.10+ is required. Set LEM_PYTHON to an installed python.exe.' }
-$forward = @('--compiler', $Compiler, '--jobs', "$Jobs")
+$forward = @('--compiler', $Compiler, '--jobs', "$Jobs", '--auth-mode', $AuthMode)
+if ($Prerelease) { $forward += @('--prerelease', $Prerelease) }
 foreach ($entry in @(
     @('--qt-prefix', $QtPrefix), @('--qt-source', $QtSource), @('--qt-build', $QtBuild),
     @('--qt-root', $QtRoot), @('--toolchain-bin', $ToolchainBin), @('--build-directory', $BuildDirectory)

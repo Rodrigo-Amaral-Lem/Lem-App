@@ -4,16 +4,52 @@
 """Update and blocked-login notices survive transient status messages."""
 
 from pathlib import Path
+from PySide6.QtGui import QDesktopServices
 
 source = Path(__file__).with_name("test_report_tabs.py")
 prefix, _, _ = source.read_text().partition("def run_tests():")
 exec(compile(prefix, str(source), "exec"))
 
 
+class DownloadHandler(QObject):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
+
+    @Slot(QUrl)
+    def capture(self, url):
+        self.urls.append(url.toString())
+
+
+class DemoUpdates(QObject):
+    changed = Signal()
+    notice = Property("QVariantMap", lambda self: self.value, notify=changed)
+    includePre = Property(bool, lambda self: False, constant=True)
+    weekly = Property(bool, lambda self: True, constant=True)
+
+    def __init__(self):
+        super().__init__()
+        self.value = {}
+
+    @Slot(result=bool)
+    def due(self):
+        return bool(self.value)
+
+    @Slot()
+    def shown(self):
+        pass
+
+
 def checks():
     try:
         w.setWidth(390)
         w.setHeight(844)
+        handler = DownloadHandler()
+        QDesktopServices.setUrlHandler("lem-test-download", handler, "capture")
+        releases = DemoUpdates()
+        w.setProperty("updater", releases)
+        w.setProperty("splashActive", False)
+        w.requestActivate()
         for allowed in [True, False]:
             values["clientCompatibility"] = {
                 "checked": True,
@@ -28,6 +64,10 @@ def checks():
                 ),
                 "update_url": "https://lem.example.org/download",
             }
+            releases.value = {"required": not allowed, "version": "0.1.33",
+                              "notes": "Correção · English", "url": "lem-test-download://release/LEM-0.1.33-windows-x86_64-legacy.exe",
+                              "warning": "" if allowed else "É necessário atualizar para aceder ao servidor."}
+            releases.changed.emit()
             lem.changed.emit()
             lem.compatibilityChanged.emit()
             QTest.qWait(120)
@@ -35,7 +75,13 @@ def checks():
             assert js("versionDialog.title") == (
                 "Atualização disponível" if allowed else "Atualização necessária"
             )
-            assert js("versionNoticeLabel.text") == values["clientCompatibility"]["message"]
+            assert js("win.releaseNotice.version") == "0.1.33"
+            assert js("win.releaseNotice.notes") == "Correção · English"
+            assert not handler.urls
+            download = w.findChild(QObject, "versionDownloadButton")
+            download.clicked.emit()
+            assert handler.urls == [releases.value["url"]]
+            handler.urls.clear()
             values["message"] = "Catálogo atualizado."
             lem.changed.emit()
             assert js("versionDialog.opened")
@@ -66,6 +112,7 @@ def checks():
             assert js("accountOfflineNote.contentWidth <= accountOfflineNote.width + 1")
             assert js("loginScroll.contentHeight >= loginForm.height")
         js("loginDialog.close()")
+        QDesktopServices.unsetUrlHandler("lem-test-download")
         assert not errors, errors
         print("PASS: version notices and pending-session layout in portrait, landscape and narrow widths")
         app.exit(0)

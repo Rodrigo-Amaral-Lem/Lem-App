@@ -36,6 +36,7 @@ class Lem : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool waitingForMicrosoft READ waitingForMicrosoft NOTIFY changed)
     Q_PROPERTY(bool entraAuth READ entraAuth CONSTANT)
+    Q_PROPERTY(QVariantMap legalDocumentRevision READ legalDocumentRevision CONSTANT)
     Q_PROPERTY(QString server READ server WRITE setServer NOTIFY changed)
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QVariantMap operationStatus READ operationStatus NOTIFY operationChanged)
@@ -92,6 +93,7 @@ class Lem : public QObject {
   public:
     explicit Lem(QString root = {}, QObject *parent = nullptr);
     ~Lem() override;
+    void checkStartupClientPolicy();
     bool desktopCorrections() const;
     QVariantMap contractExport() const { return m_contractExportState.toVariantMap(); }
     QVariantMap passwordReset() const { return m_passwordReset.toVariantMap(); }
@@ -220,6 +222,8 @@ class Lem : public QObject {
     Q_INVOKABLE QString connectorText(QString text) const { return Checklist::connectorText(text); }
     Q_INVOKABLE void demo();
     Q_INVOKABLE void useDefaultServer();
+    Q_INVOKABLE QString openLegalDocument(const QString &document);
+    QVariantMap legalDocumentRevision() const;
     static constexpr bool entraAuth() {
 #ifdef LEM_ENTRA_AUTH
         return true;
