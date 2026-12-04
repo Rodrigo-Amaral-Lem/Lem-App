@@ -43,6 +43,7 @@ ScrollView {
         if (mode === "detail" && admin && controller.authenticated) controller.loadUsers()
     }
     onJobChanged: {
+        if (mode === "saved" && job) mode = "detail"
         if (mode === "detail" && !job) mode = "list"
     }
     onOwnerChanged: { saving = false; requestId = ""; mode = "list"; station = null; coverage = []; message = ""; selectedId = "" }
@@ -129,7 +130,7 @@ ScrollView {
                 page.controller.loadCorrectiveContracts("")
             } else if (page.mode === "create") {
                 page.selectedId = id
-                page.mode = "detail"
+                page.mode = page.job ? "detail" : "saved"
             }
         }
     }
@@ -172,6 +173,12 @@ ScrollView {
             Button { text: "Voltar"; implicitHeight: 44; visible: page.mode !== "list"; enabled: !page.saving; onClicked: page.back() }
         }
         Line { visible: !!page.message; text: page.message; color: "#245162" }
+        Action {
+            visible: page.mode === "saved"
+            enabled: page.controller.authenticated && !page.controller.refreshing && !page.controller.busy
+            text: page.controller.refreshing ? "A carregar o detalhe…" : "Atualizar detalhe"
+            onClicked: page.controller.refresh()
+        }
         ColumnLayout {
             visible: page.mode === "list"
             Layout.fillWidth: true
@@ -205,7 +212,7 @@ ScrollView {
                     text: modelData.reference + " · " + modelData.external_id + "\n" +
                           (modelData.status === "closed" ? "Relatório fechado" : modelData.report_id ? "Rascunho" : "Por fazer")
                           + (modelData.contract ? " · " + modelData.contract.name : "")
-                    onClicked: { page.selectedId = modelData.id; page.mode = "detail"; page.message = ""; if (page.admin && page.controller.authenticated) page.controller.loadUsers() }
+                    onClicked: { page.selectedId = modelData.id; page.mode = "detail"; page.message = "" }
                 }
             }
             Line { visible: listing.matches.length > 80; text: "Refine a pesquisa para ver as restantes intervenções." }

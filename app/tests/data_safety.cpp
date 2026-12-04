@@ -83,6 +83,50 @@ bool fillRequiredAnswers(Lem &client, const QJsonObject &draft) {
 }
 
 struct LemReviewTest {
+    static bool multipartUploads(const QString &root) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        QByteArray received;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            received = request;
+            reply(socket, "200 OK", {});
+        });
+        Lem client(root);
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        const auto payload = QByteArray::fromHex("004c454d0d0aff012d2d");
+        const auto note = QStringLiteral("Âncora · Estação / Field");
+        const QString photoPath = root + "/photo.jpg";
+        CHECK(write(photoPath, payload));
+        QByteArray previousBoundary;
+        for (const bool photo : {false, true}) {
+            QFile *file = photo ? new QFile(photoPath) : nullptr;
+            if (file) CHECK(file->open(QIODevice::ReadOnly));
+            const QString method = photo ? "PUT" : "POST";
+            bool accepted = false;
+            received.clear();
+            client.multipart(method, "/fixture", {{"note", note}}, photo ? photoPath : "stations.xlsx",
+                             photo ? QByteArray{} : payload, [&](QByteArray) { accepted = true; }, {}, file);
+            CHECK(await([&] { return accepted; }));
+            CHECK(received.startsWith(method.toLatin1() + " /fixture "));
+            const auto bodyOffset = received.indexOf("\r\n\r\n");
+            CHECK(bodyOffset > 0);
+            const QByteArray prefix = "content-type: multipart/form-data; boundary=";
+            QByteArray boundary;
+            for (const auto &header : received.left(bodyOffset).split('\n'))
+                if (header.toLower().startsWith(prefix)) boundary = header.mid(prefix.size()).trimmed();
+            CHECK(!boundary.isEmpty() && boundary != previousBoundary);
+            for (const char c : boundary)
+                CHECK(QByteArray("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.").contains(c));
+            const auto body = received.mid(bodyOffset + 4);
+            CHECK(body.startsWith("--" + boundary + "\r\n"));
+            CHECK(body.contains("\r\n\r\n" + note.toUtf8() + "\r\n--" + boundary + "\r\n"));
+            CHECK(body.endsWith("\r\n\r\n" + payload + "\r\n--" + boundary + "--\r\n"));
+            previousBoundary = boundary;
+        }
+        return true;
+    }
+
     static QByteArray read(const QString &path) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly))
@@ -919,6 +963,7 @@ int main(int argc, char **argv) {
     QTemporaryDir root;
     const QString mode = argc > 1 ? argv[1] : "";
     const bool ok = mode == "storage"     ? LemReviewTest::storage(root.path())
+                    : mode == "multipart" ? LemReviewTest::multipartUploads(root.path())
                     : mode == "signature" ? LemReviewTest::signature(root.path())
                     : mode == "rotation" ? LemReviewTest::rotation(root.path())
                     : mode == "rejected-closure" ? (LemReviewTest::rejectedClosure(root.path() + "/validation", 422)

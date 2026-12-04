@@ -30,6 +30,7 @@ void ReleaseUpdates::setWeekly(bool enabled) {
 void ReleaseUpdates::refresh() {
     if (m_loading || m_platform.isEmpty()) return;
     m_loading = true;
+    emit checkingChanged();
     m_pending.clear();
     fetchPage(1);
 }
@@ -72,6 +73,7 @@ void ReleaseUpdates::fetchPage(int page) {
         m_loading = false;
         m_available = ok;
         emit changed();
+        emit checkingChanged();
     });
 }
 

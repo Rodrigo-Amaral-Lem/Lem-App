@@ -536,6 +536,7 @@ class Lem : public QObject {
     QTimer m_sessionRetry;
     QString m_localOperationTitle;
     bool m_busy = false, m_syncing = false, m_refreshing = false;
+    bool m_interventionRefreshPending = false;
     bool m_catalogueLoading = false, m_manualSync = false, m_manualSyncRequested = false;
     // Transient retry backoff, separate from durable conflicts in each report JSON.
     int m_retrySeconds = 30;

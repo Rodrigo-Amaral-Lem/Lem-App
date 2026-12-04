@@ -65,12 +65,14 @@ int main(int argc, char **argv) {
         });
         QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     });
-    const auto refresh = [](ReleaseUpdates &updates) {
+    const auto refresh = [&offline](ReleaseUpdates &updates) {
         QEventLoop loop;
         QObject::connect(&updates, &ReleaseUpdates::changed, &loop, &QEventLoop::quit);
         QTimer::singleShot(3000, &loop, &QEventLoop::quit);
         updates.refresh();
+        check(updates.checking(), "manual check indicates progress");
         loop.exec();
+        check(!updates.checking() && updates.lastCheckSucceeded() == !offline, "manual check result");
     };
 
     {

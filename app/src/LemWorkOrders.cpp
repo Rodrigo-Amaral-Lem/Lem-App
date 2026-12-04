@@ -243,8 +243,12 @@ QString Lem::routeRequest(QString action, QString id, QVariantMap data) {
                 refreshOrders();
         }, "application/json", [this, token, call, action](int code, QString error) {
             if (token != m_token) return;
-            const auto detail = QJsonDocument::fromJson(error.toUtf8()).object()["detail"].toString();
-            emit routeResponse(call, action, {}, detail.isEmpty() ? "Verifique os dados, a versão do servidor e a ligação." : detail);
+            auto detail = QJsonDocument::fromJson(error.toUtf8()).object()["detail"].toString();
+            if (detail.isEmpty() && action == "preview" && code == 503)
+                detail = QStringLiteral("O serviço de previsão de viagens está indisponível. Tente novamente ou contacte o administrador.");
+            if (detail.isEmpty())
+                detail = QStringLiteral("Verifique os dados, a versão do servidor e a ligação.");
+            emit routeResponse(call, action, {}, detail);
             if (code == 409) refreshOrders();
         });
     return call;

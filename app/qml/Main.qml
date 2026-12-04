@@ -4387,6 +4387,7 @@ ApplicationWindow {
         id: loginDialog
         objectName: "accountDialog"
         property string documentError: ""
+        property bool manualUpdateCheck: false
         palette: lightPalette
         background: Rectangle {
             color: "#ffffff"
@@ -4398,6 +4399,7 @@ ApplicationWindow {
         onClosed: {
             passwordField.clear();
             documentError = "";
+            manualUpdateCheck = false;
             win.debugTapCount = 0;
             debugTapTimer.stop();
         }
@@ -4461,6 +4463,33 @@ ApplicationWindow {
                     text: "Lembretes semanais de atualização"
                     checked: win.updater ? win.updater.weekly : true
                     onToggled: win.updater.weekly = checked
+                }
+                UiButton {
+                    objectName: "checkForUpdatesButton"
+                    text: win.updater && win.updater.checking ? "A procurar atualizações…" : "Procurar atualizações"
+                    width: parent.width
+                    enabled: !!win.updater && win.updater.supported && !win.updater.checking
+                    onClicked: {
+                        loginDialog.manualUpdateCheck = true;
+                        win.updater.refresh();
+                    }
+                }
+                UiLabel {
+                    objectName: "updateCheckResult"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: text.length > 0
+                    text: {
+                        if (!win.updater || !win.updater.supported)
+                            return "As atualizações pelo GitHub estão indisponíveis nesta plataforma.";
+                        if (!loginDialog.manualUpdateCheck || win.updater.checking) return "";
+                        if (!win.updater.lastCheckSucceeded)
+                            return "Não foi possível consultar o GitHub. Verifique a ligação e tente novamente.";
+                        if (win.releaseNotice.version)
+                            return "Versão disponível: " + win.releaseNotice.version;
+                        if (win.releaseNotice.warning) return "";
+                        return "Não há uma versão mais recente para este dispositivo no canal selecionado.";
+                    }
                 }
                 UiButton {
                     text: "Ver atualização"

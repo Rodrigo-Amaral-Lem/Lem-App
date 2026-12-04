@@ -204,6 +204,10 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
     cameraPoll->start();
 #endif
     m_autoSync.setSingleShot(true);
+    connect(this, &Lem::changed, this, [this] {
+        if (m_interventionRefreshPending && authenticated())
+            refresh();
+    }, Qt::QueuedConnection);
     connect(&m_autoSync, &QTimer::timeout, this, [this]() { startSync(false); });
     m_sessionRetry.setSingleShot(true);
     connect(&m_sessionRetry, &QTimer::timeout, this, [this] {
@@ -548,6 +552,8 @@ QNetworkReply *Lem::request(QString method, QString path, QByteArray body, Callb
     req.setRawHeader("X-Lem-Client-Version", QCoreApplication::applicationVersion().toUtf8());
     req.setRawHeader("X-Lem-Client-Platform", NetworkSecurity::clientPlatform());
     req.setRawHeader("X-Lem-Work-Orders", "1");
+    if (path.endsWith("/route/preview") || path.endsWith("/route"))
+        req.setRawHeader("X-Lem-Route-Attribution", "1");
     // The server sends nothing while it renders a PDF/ZIP with many photographs.
     const bool exporting = path.endsWith("/pdf") || path.endsWith("/bundle") ||
                            path.endsWith("/route/preview") || path.endsWith("/route");
@@ -679,6 +685,9 @@ void Lem::requestPhoto(QString path, QString destination, qint64 limit,
 void Lem::multipart(QString method, QString path, QList<QPair<QString, QString>> fields,
                     QString filename, QByteArray data, Callback cb, Failure error, QFile *file) {
     auto multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    // A UUID is a valid unquoted MIME token for both the header and the body.
+    const QByteArray boundary = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    multi->setBoundary(boundary);
     for (auto field : fields) {
         QHttpPart p;
         p.setHeader(QNetworkRequest::ContentDispositionHeader,
@@ -698,6 +707,7 @@ void Lem::multipart(QString method, QString path, QList<QPair<QString, QString>>
         p.setBody(data);
     multi->append(p);
     QNetworkRequest req(QUrl(m_server + path));
+    req.setRawHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
     NetworkSecurity::restrictRedirects(req);
     req.setRawHeader("X-Lem-Client-Version", QCoreApplication::applicationVersion().toUtf8());
     req.setRawHeader("X-Lem-Client-Platform", NetworkSecurity::clientPlatform());
@@ -820,6 +830,7 @@ bool Lem::saveSession() {
 }
 
 void Lem::clearSession() {
+    m_interventionRefreshPending = false;
     ++m_stationReportRequest;
     m_stationReports = {};
     resetOrders();
@@ -1061,6 +1072,7 @@ void Lem::refreshContracts(bool fromManualSync, bool includeStations) {
         return;
     m_sessionRetry.stop();
     m_refreshing = true;
+    m_interventionRefreshPending = false;
     emit changed();
     request(
         "GET", "/api/contracts", {},

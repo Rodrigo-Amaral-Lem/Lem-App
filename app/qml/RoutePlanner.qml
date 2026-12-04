@@ -300,6 +300,10 @@ ColumnLayout {
                     Caption {
                         visible: row.leg.seconds !== undefined && row.index > 0 && !row.performed
                         text: (row.leg.seconds ? "Viagem · " + planner.duration(row.leg.seconds) : "Mesmo local")
+                            + (row.leg.traffic_delay_seconds === undefined ? ""
+                               : row.leg.traffic_delay_seconds > 0
+                                 ? " · atraso por trânsito: " + planner.duration(row.leg.traffic_delay_seconds)
+                                 : " · sem atraso de trânsito previsto")
                             + (row.leg.delayed ? " · previsão a partir de agora" : "")
                     }
                     Caption {
@@ -419,7 +423,13 @@ ColumnLayout {
             Action { text:"Fechar ficha"; onClicked: planner.editPlace = false }
         }
     }
-    Caption { visible: !!planner.forecast.rows && !planner.view.closed; text:"Google Maps"; font.bold: true }
+    Caption {
+        visible: !!planner.forecast.rows && !planner.view.closed && !!text
+        text: planner.forecast.traffic_provider === "tomtom"
+              ? "Previsão com trânsito · " + planner.forecast.attribution
+              : planner.forecast.traffic_provider === "" ? "" : "Google Maps"
+        font.bold: true
+    }
     Action {
         text:"Guardar ordem com rota"; visible: planner.canEdit && planner.editing
         enabled: !!planner.forecast.preview && !planner.edited && !planner.moving && planner.writable

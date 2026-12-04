@@ -1,5 +1,11 @@
 [
   {
+    "version": "2026-12-04",
+    "summary": "Termos e Aviso de Privacidade revistos em português e inglês para o ensaio de previsões de trânsito da TomTom em Dev. Para aprovação.",
+    "terms": "c39ca6875d7b6706b953fde75c2ed42c7ae68195a5d1b9876db5779984ae0037",
+    "privacy": "36c4650d9ece3ae6be0365c8afcc8daf2021145162e5de7cf56de51e03b2507d"
+  },
+  {
     "version": "2026-12-03.3",
     "summary": "Aviso de Privacidade revisto. Nas correções de passagens ficam registados o original, a alteração, o motivo, o autor e a hora da correção. Para aprovação.",
     "terms": "90a71c0ee0eea228a883e75a125244d90c06d5ee207defd794a3ee2d894627b6",

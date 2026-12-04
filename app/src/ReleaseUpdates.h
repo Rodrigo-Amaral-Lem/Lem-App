@@ -12,6 +12,9 @@ class ReleaseUpdates : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool includePre READ includePre WRITE setIncludePre NOTIFY changed)
     Q_PROPERTY(bool weekly READ weekly WRITE setWeekly NOTIFY changed)
+    Q_PROPERTY(bool supported READ supported CONSTANT)
+    Q_PROPERTY(bool checking READ checking NOTIFY checkingChanged)
+    Q_PROPERTY(bool lastCheckSucceeded READ lastCheckSucceeded NOTIFY changed)
     Q_PROPERTY(QVariantMap notice READ notice NOTIFY changed)
 public:
     ReleaseUpdates(const QString &settingsFile, const QString &platform, const QString &auth,
@@ -22,12 +25,16 @@ public:
     void setWeekly(bool enabled);
     QVariantMap notice() const;
     void setPolicy(const QVariantMap &policy, const QString &server);
-    void refresh();
+    bool supported() const { return !m_platform.isEmpty(); }
+    bool checking() const { return m_loading; }
+    bool lastCheckSucceeded() const { return m_available; }
+    Q_INVOKABLE void refresh();
     Q_INVOKABLE bool due() const;
     Q_INVOKABLE void shown();
 
 signals:
     void changed();
+    void checkingChanged();
 
 private:
     struct Asset {

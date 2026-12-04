@@ -123,9 +123,14 @@ void Lem::writeIntervention(QString id, QString suffix, QVariantMap fields) {
         [this, id, token](QByteArray bytes) {
             if (token != m_token) return;
             const auto data = QJsonDocument::fromJson(bytes).object();
-            bool saved = data["id"] == id;
+            const bool saved = data["id"] == id;
+            // Only a catalogue read started after this acknowledgement can show
+            // the saved state. Retry a busy catalogue on its next change signal.
+            if (saved) {
+                m_interventionRefreshPending = true;
+                refresh();
+            }
             emit interventionSaved(id, saved, saved ? "Intervenção guardada." : "Confirmação inválida. Tente novamente.");
-            if (saved) refresh();
         }, "application/json", [this, token, id](int code, QString error) {
             if (token != m_token) return;
             emit interventionSaved(id, false, serverMessage(error));
