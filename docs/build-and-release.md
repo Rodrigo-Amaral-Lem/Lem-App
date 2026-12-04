@@ -1,10 +1,10 @@
 # Build and release the client
 
-This guide describes the current `0.15.0-rc.1` source. Run all commands from the **App repository
+This guide describes the current `0.16.0` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The current app is **0.15.0-rc.1** and the minimum client is **0.12.1** for Entra and **0.11.2** for legacy, with Android code **204** and checklist **8**. Removing a restored contract ID requires the membership revision supplied by the current client. The server explains the required update at login and on authenticated requests. Clients on 0.11.2 can continue working with an update notice. Update the API policy before distributing the app and install over the existing profile to retain local reports.
+The current candidate ships app **0.16.0** and supports clients from **0.15.3** in both auth modes, Android code **208** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.15.3 receive the upgrade explanation at login and on authenticated requests.
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
 
@@ -285,7 +285,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, version name `0.15.0-rc.1`, and version code **204**.
+currently declares package ID `pt.lem.app`, version name `0.16.0`, and version code **208**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

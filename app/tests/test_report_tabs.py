@@ -41,6 +41,7 @@ values = {
     "desktopCorrections": True,
     "desktopExports": True,
     "desktopStationManagement": False,
+    "supportsWorkRoutes": False,
     "stations": [],
     "stationCatalogueLoaded": False,
     "stationCatalogueLoading": False,

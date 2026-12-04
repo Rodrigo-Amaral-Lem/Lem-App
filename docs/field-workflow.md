@@ -1,7 +1,7 @@
 # Field workflow
 
 The interface is Portuguese. The workflows below describe the current source, including the editable
-checklist-v8 rules. Detailed shared rules are in the
+checklist-v10 rules. Detailed shared rules are in the
 [report contract](../../Common/docs/report-contract.md).
 
 ## Select a contract and charger
@@ -38,6 +38,12 @@ uses the last notes saved for that membership, including when a report is opened
 history of an ID removed from its contract. Administrators can use the notes icon beside
 navigation on the contract card, then **Editar notas** and **Guardar**.
 
+## Plan and follow a work-order route
+
+In **Ordens**, administrators can choose **Planear rota antes de guardar** or add a plan to an existing order. Choose office or rest locations at both ends. Each pending ID starts with a 120-minute allowance. Change the start or end location, departure time or intervention duration as needed. Add a timed visit with **+ Paragem**, or use **Dia seguinte** to choose an overnight location and the following day's departure time. Move or remove either stop while keeping the ID sequence. The forecast must finish strictly before the order deadline.
+
+Open **Rever rota** after edits to ID membership, ordering, order bounds or the address or coordinates of a location used by pending work. The server refreshes travel estimates for the projected departures. Removing the plan preserves the order and its IDs. With a connection, assigned technicians record departures and arrivals at office or rest locations, including the final arrival after the last intervention. Administrators can correct, annul or reinstate an event with a reason. The history retains the original event, actor and dated corrections.
+
 ## Fill and review a report
 
 The groups are **SEG → SITE → QVE → EST → MAN → CARG → FIN**. Select a group tab or choose **Grupos** to jump directly to another section. The three-dot **Opções do report** panel groups consultation, exports for closed reports, synchronization and management. Switching groups retains position and
@@ -56,7 +62,7 @@ SEG.07, SITE.06, QVE.14, EST.18, MAN.24, CARG.07 and FIN.03 are optional observa
 them empty does not block completion. MAN.13 and MAN.14 need a photograph when applicable; N/A exempts the photograph but requires an observation. A video does
 not satisfy a required photograph.
 MAN.16–20 also require a photograph for OK and NOK; N/A requires an observation and exempts
-the photograph. Existing drafts and closed-report correction copies upgrade to v8. The old measured current and evidence move to MAN.13. Complete both new times in MAN.12 and MAN.14 before submitting. The server keeps the closed original until it accepts the replacement.
+the photograph. Existing drafts and closed-report correction copies upgrade to v10. In v7 reports the old current reading and its evidence move to MAN.13. Confirm the configured delay and measured trip time before submitting. The server keeps the closed original until it accepts the replacement.
 
 The application validates closure locally; the server validates again after synchronization. A
 report marked closed locally can still have pending upload work. Confirm the synchronization state
@@ -158,7 +164,7 @@ On desktop, cleanup and **Permitir limpeza destas fotografias** suppress automat
 downloads for that report from followed orders. **Descarregar todas as evidências** restores offline
 retention. Administrators can choose **Deixar de seguir** after an order is completed.
 
-PDF and ZIP exports use the device when the report is closed and all original evidence is local,
+Each contract PDF reserves its first page for logos and identification. Questions begin on page two. Long identification values that do not fit appear in full at the end. PDF and ZIP exports use the device when the report is closed and all original evidence is local,
 including before synchronization. Otherwise the app uses the server, requiring a session, network
 access and a synchronized report. Exporting does not upload or acknowledge pending work. A ZIP
 includes the PDF, report JSON and original photos/videos; it preserves the selected issuer/style.
@@ -249,7 +255,7 @@ buttons and keeps notes and dedicated signature controls. QVE.01–03 use “Bot
 
 MAN.11 and MAN.13 accept at most six integer digits in mA (1 A = 1000 mA; 0.03 A = 30 mA).
 MAN.13 and MAN.20 recalculate from MAN.11 using the boundaries in the shared report contract.
-MAN.12 (configured) and MAN.14 (measured) accept integer readings from 0 to 999999 ms, or NA. The form shows **1s = 1000ms**. MAN.12 has optional photography. For MAN.14 choose OK/NOK/N/A. Use **Leitura indisponível (NA)** when the test result is known and the tester could not record a time. OK still requires a photograph. NOK requires a photograph and an observation. Choosing N/A as the test result requires an observation and makes the photograph optional. MAN.13 and MAN.14 suggest “Proteção diferencial não dispara” for NOK and “Não testado devido a veículo em carga” for N/A.
+In MAN.12 choose **I · Instantâneo** (also blank or zero), **S · Seletivo**, a positive delay in whole milliseconds, or explicit NA. MAN.14 gives a fixed pass for 0–300 ms inclusive in instantaneous mode and 130–500 ms inclusive in selective mode. A fixed pass requires a numeric reading. With a custom delay, the suggested result is OK at or below the setting and NOK above it. The operator may override either result. The choice survives sync and reopening for the same setting and reading. A change to either number recalculates the suggestion. OK and NOK require a photograph. NOK and an N/A assessment require an observation. An N/A assessment exempts the photograph.
 A migrated ambiguous reading shows its previous text and needs confirmation. Untouched suggested
 observations clear on state change or when entering the notes editor; custom text survives.
 EST.01 records before views/cleanliness; MAN.23 after views/cleanliness; general notes are MAN.24.

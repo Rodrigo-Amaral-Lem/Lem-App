@@ -67,6 +67,7 @@ class Lem : public QObject {
     Q_PROPERTY(QVariantList workOrders READ workOrders NOTIFY workOrderListChanged)
     Q_PROPERTY(QVariantList workCandidates READ workCandidates NOTIFY workCandidatesChanged)
     Q_PROPERTY(QString planningDay READ planningDay NOTIFY workOrderListChanged)
+    Q_PROPERTY(bool supportsWorkRoutes READ supportsWorkRoutes NOTIFY workOrdersChanged)
     Q_PROPERTY(QString orderMessage READ orderMessage NOTIFY workOrdersChanged)
     Q_PROPERTY(bool savingOrder READ savingOrder NOTIFY workOrdersChanged)
     Q_PROPERTY(QVariantList contracts READ contracts NOTIFY contractsChanged)
@@ -208,11 +209,13 @@ class Lem : public QObject {
     QVariantList workOrders() const { return m_orders.toVariantList(); }
     QVariantList workCandidates() const { return m_orderCandidates.toVariantList(); }
     QString planningDay() const { return m_planningDay; }
+    bool supportsWorkRoutes() const { return m_supportsWorkRoutes; }
     QString orderMessage() const { return m_orderReadError.isEmpty() ? m_orderMessage : m_orderReadError; }
     bool savingOrder() const { return m_savingOrder; }
     Q_INVOKABLE void refreshOrders(bool planner = false);
     Q_INVOKABLE QString newOrderId() const;
     Q_INVOKABLE void saveOrder(QVariantMap plan);
+    Q_INVOKABLE QString routeRequest(QString action, QString id, QVariantMap data);
     Q_INVOKABLE void cancelOrder(QString id, int revision);
     Q_INVOKABLE void followOrder(QString id, bool follow);
     Q_INVOKABLE void invalidateOrderItem(QString id, QString item, int revision, QString note);
@@ -327,6 +330,7 @@ class Lem : public QObject {
     void workCandidatesChanged();
     void workOrdersChanged();
     void workOrderSaved(QString id);
+    void routeResponse(QString callId, QString action, QVariant result, QString error);
     void correctiveContractsReceived(QString stationId, QVariantList contracts, QString error);
     void membershipsReceived(QString contractId, QVariantList rows, QString error);
     void interventionSaved(QString id, bool saved, QString message);
@@ -473,6 +477,7 @@ class Lem : public QObject {
     QJsonArray m_orders, m_orderCandidates;
     QTimer m_orderExpiry;
     QString m_planningDay, m_orderMessage, m_orderReadError;
+    bool m_supportsWorkRoutes = false;
     quint64 m_orderRead = 0, m_candidateRead = 0;
     bool m_savingOrder = false;
     struct FollowedReport { int revision; int photoCount; };

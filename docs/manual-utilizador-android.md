@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Aplicação 0.15.0-rc.1 · Edição 2.25 · 3 de dezembro de 2026
+Android · Aplicação 0.16.0 · Edição 2.28 · 4 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -107,6 +107,17 @@ Quando perder uma atribuição ou o servidor apagar um report que ainda tem alte
 
 O criador segue a ordem. Qualquer administrador pode geri-la ou escolher **Seguir** para receber impedimentos e a conclusão. Autorize as notificações de atribuição e início. O aviso de início é entregue com rede das 07h00 às 20h00 de Lisboa, no próprio dia.
 
+### Planear e acompanhar uma rota
+
+1. Ao criar a ordem, escolha **Planear rota antes de guardar**. Numa ordem existente, abra **Planear rota**. Escolha uma Sede ou um local de repouso para a partida e outra opção do catálogo para a chegada. Pode usar o mesmo local nos dois extremos. Em **Criar local**, indique o nome, a morada e as coordenadas e acrescente uma descrição.
+2. Confirme a hora de partida, inicialmente igual ao início da ordem, e a duração de cada intervenção. A previsão inicial é de duas horas por ID. O Google Maps estima a viagem para a hora prevista de saída. Entre pontos coincidentes ou com viagem inferior a dois minutos, a agenda considera o tempo de viagem zero.
+3. Para visitar uma Sede ou um alojamento entre intervenções, escolha **+ Paragem**, o local e os minutos de permanência. Para terminar o dia, escolha **Dia seguinte**, o local de pernoita e a hora de saída desse local na manhã ou tarde seguinte. Pode editar, mover ou remover os dois tipos de paragem. Ao remover uma passagem de dia, as etapas prosseguem no mesmo dia.
+4. Consulte a hora prevista de chegada final. Se coincidir com o fim da ordem ou o ultrapassar, ajuste o plano ou prolongue o prazo da ordem. Confirme em **Guardar ordem com rota**. Para retirar só o plano, use **Remover rota**. Os IDs conservam a ordem e pode voltar a planear a rota.
+5. Se mudar os IDs, a sua ordem, as datas ou as horas da ordem, abra **Rever rota**. Alterar a morada ou as coordenadas de um local também pede revisão nas rotas pendentes que o usam. A app recalcula os trajetos e horários afetados. As etapas realizadas conservam o local registado nessa altura.
+6. Com ligação ao servidor, o técnico abre **Ver rota** e usa **Registar chegada** ou **Registar saída** na etapa indicada. Depois da última intervenção, registe a chegada ao destino final. Para acertar, anular ou repor um registo, o administrador abre a etapa e indica o motivo. No histórico, consulte a hora original, o autor do registo e a sequência de correções com autor, data e motivo.
+
+![Agenda da rota no Android com horas previstas para as paragens. Dados fictícios.](manuals/images/rota-android.png)
+
 ### Corretivas e comissionamentos
 
 Em **Intervenções**, escolha **Manutenções corretivas** ou **Comissionamentos**. Nos ecrãs compactos, as duas opções estão no menu de navegação. Para criar um contrato, o administrador escolhe **Contratos de corretivas** e **Importar contrato**. Preencha o cliente, o nome e as datas. Use a primeira folha de um ficheiro XLSX com um ID já registado por linha na coluna A, sem cabeçalho. Um ID desconhecido ou repetido impede a importação de toda a folha.
@@ -162,9 +173,9 @@ Nos campos de medição, introduza o resultado do instrumento. Quando existirem 
 | MAN.02 | Selecione OK, NOK ou N/A. NOK exige uma observação. N/A não exige observação. |
 | MAN.04 a MAN.10 | Introduza a tensão em V. Aceita vírgula ou ponto decimal, até 3 algarismos antes do separador e 2 casas decimais. |
 | MAN.11 | Indique o calibre configurado em **mA**, até 6 algarismos, sem casas decimais; deve ser superior a zero. |
-| MAN.12 | Registe o tempo de disparo configurado em **ms** ou indique **NA**. Aceita até seis algarismos inteiros. A fotografia é opcional. |
+| MAN.12 | Escolha **I · Instantâneo** ou **S · Seletivo**. Vazio ou zero indica instantâneo. Para um atraso personalizado, escreva o tempo em ms. Pode indicar NA. Fotografia opcional. |
 | MAN.13 | Introduza a intensidade medida em **mA**, até 6 algarismos, sem casas decimais, ou selecione N/A. **Anexe uma fotografia quando aplicável. Em N/A, a fotografia é opcional e a observação é obrigatória.** A avaliação é calculada quando MAN.11 contém um calibre válido. |
-| MAN.14 | Registe o tempo medido com o testador em **ms** ou indique **NA**. Escolha OK, NOK ou N/A. OK e NOK exigem fotografia. NOK e N/A exigem observação. |
+| MAN.14 | Introduza o tempo medido em ms. No modo instantâneo, 0 a 300 ms inclusive dá OK. No seletivo, 130 a 500 ms inclusive dá OK. Fora do intervalo, a app marca NOK. |
 | MAN.16 a MAN.19 | No campo **Valor medido (ou NA)**, introduza o resultado do isolamento. São possíveis leituras do instrumento como **>500 MΩ** ou **OL**, além de N/A. |
 | MAN.20 | Introduza a resistência de terra em Ω, até 5 algarismos inteiros e 2 casas decimais, ou selecione N/A. Ao selecionar N/A, o campo do valor mostra **NA**. A avaliação é calculada a partir de MAN.11, sem substituir a leitura. |
 | MAN.21 | Selecione OK, NOK ou N/A. |
@@ -175,7 +186,7 @@ Nos campos de medição, introduza o resultado do instrumento. Quando existirem 
 
 Com MAN.11 válido, MAN.13 fica **NOK** se a leitura for menor ou igual a 50% ou maior ou igual a 105% do calibre configurado. Entre esses limites, fica OK. Exemplo: para 300 mA, 150 mA e 315 mA são NOK. A app sugere «Proteção diferencial não dispara».
 
-Em MAN.12 e MAN.14, **1s = 1000ms**. Por exemplo, introduza **500** para meio segundo. Em MAN.14, se conhece o resultado mas o testador não forneceu o tempo, escolha **Leitura indisponível (NA)**, indique **OK** ou **NOK** e anexe a fotografia. **NOK** apresenta a observação sugerida «Proteção diferencial não dispara». Se não realizou o teste, escolha **N/A**. A fotografia fica opcional e a app sugere «Não testado devido a veículo em carga». Toque ou clique na observação para escrever o motivo que se aplica.
+Em MAN.12 e MAN.14, **1s = 1000ms**. Nos modos instantâneo e seletivo, a medição determina a avaliação. Com um atraso personalizado, a app sugere **OK** até ao valor configurado inclusive e **NOK** acima dele. Pode escolher a outra avaliação. A escolha fica guardada para esse limite e essa medição. Alterar um dos valores gera nova sugestão. Por exemplo, com 400 ms configurados, uma leitura de 400 ms sugere OK e 401 ms sugere NOK. OK e NOK exigem fotografia. NOK exige também uma observação. Nos modos fixos, uma leitura indisponível permite registar uma falha justificada. Se não realizou o teste, escolha **N/A** e indique o motivo. A fotografia fica opcional.
 
 Para MAN.20, a app usa por agora **R máximo = 50 / (MAN.11 / 1000)**, em Ω. Acima desse limite, marca NOK e sugere «Valor de terra de proteção elevado e acima do limite para o calibre da proteção diferencial configurada». Até ao limite, marca OK; se a leitura também for superior a 50 Ω, sugere «Valor de terra de proteção elevado mas dentro de limites para o calibre da proteção diferencial configurada». Para 300 mA, 166,66 Ω fica OK e 166,67 Ω fica NOK. A igualdade ao limite é aceite.
 
@@ -366,7 +377,7 @@ A limpeza não apaga os originais da galeria nem as evidências do servidor. Tra
 
 | Formato | Conteúdo e utilização |
 | --- | --- |
-| PDF | Relatório para leitura e impressão, com os resultados e as evidências apresentadas no documento. Os vídeos não são reproduzidos no PDF. |
+| PDF | A capa contém os logótipos e a identificação. A primeira pergunta começa na página 2, também no PDF dentro do ZIP. Os dados de identificação que excedam a capa aparecem no fim. Os vídeos não são reproduzidos no PDF. |
 | ZIP | Inclui o PDF, os dados do relatório e as fotografias/vídeos originais organizados por pergunta. Utilize-o quando a entrega exigir os ficheiros originais. |
 
 O nome dos ficheiros junta o ID do carregador e o nome do contrato no formato **ID_Contrato**. Fotografias e vídeos acrescentam o seu identificador. As datas constam do relatório.
@@ -377,7 +388,7 @@ O nome dos ficheiros junta o ID do carregador e o nome do contrato no formato **
 
 ### Consultar intervenções anteriores
 
-Na lista de carregadores, abra o relatório fechado que pretende consultar. Os relatórios anteriores conservam o formulário e a informação histórica guardados na intervenção. Ao corrigir um destes relatórios no desktop, o administrador preenche os novos tempos em MAN.12 e MAN.14. Depois de a correção ser aceite e sincronizada, pode exportar no Android o PDF e o ZIP atualizados.
+Na lista de carregadores, abra o relatório fechado que pretende consultar. Os relatórios anteriores conservam o formulário e a informação histórica guardados na intervenção. Ao corrigir um destes relatórios no desktop, o administrador confirma a configuração em MAN.12 e a medição em MAN.14 segundo o formulário atual. Depois de a correção ser aceite e sincronizada, pode exportar no Android o PDF e o ZIP atualizados.
 
 Em **EST.04**, pode indicar vários números de série do carregador e dos dispensers no mesmo campo; a fotografia desse item é opcional.
 
@@ -558,12 +569,12 @@ Esta referência abrange todos os campos do formulário atual. A secção 5 deta
 | Campo e verificação | Como preencher | Requisitos |
 | --- | --- | --- |
 | **MAN.11** — Proteção diferencial QVE e Carregador - Indicar a intensidade de disparo configurada | Introduza o calibre em mA, de 1 a 999999, sem decimais, ou N/A. | Texto obrigatório. Fotografias e vídeos opcionais. |
-| **MAN.12** — Proteção diferencial QVE e Carregador - Indicar o tempo de disparo configurado | Registe até 6 algarismos inteiros em ms ou indique NA. 1s = 1000ms. | Fotografia opcional. |
+| **MAN.12** — Proteção diferencial QVE e Carregador - Indicar o tempo de disparo configurado | Escolha I ou S. Vazio ou zero indica Instantâneo. Para um atraso personalizado, registe até 6 algarismos em ms. Pode indicar NA. | Fotografia opcional. |
 | **MAN.13** — Proteção diferencial QVE e Carregador - Indique o valor da intensidade de disparo com testador | Registe a intensidade em mA, até 6 algarismos e sem decimais, ou N/A. Avaliação calculada com MAN.11. | N/A: observação obrigatória. Fotografia obrigatória quando aplicável. |
-| **MAN.14** — Proteção diferencial QVE e Carregador - Indicar o tempo de disparo com testador | Registe até 6 algarismos inteiros em ms ou indique NA. Escolha OK, NOK ou N/A. | OK e NOK exigem fotografia. NOK e N/A exigem observação. A fotografia é opcional em N/A. |
+| **MAN.14** — Proteção diferencial QVE e Carregador - Indicar o tempo de disparo com testador | Registe o tempo em ms. Intervalos OK inclusivos: instantâneo 0–300, seletivo 130–500. Com atraso personalizado, confirme ou altere a sugestão. | OK e NOK exigem fotografia. NOK e N/A exigem observação. A fotografia é opcional em N/A. |
 | **MAN.15** — Proteção diferencial QVE e Carregador - Teste manual do dispositivo | Selecione OK, NOK ou N/A. | N/A: observação obrigatória. Fotografia opcional. |
 
-![MAN.14 em NOK com observação sugerida e fotografia em falta, no Android.](manuals/images/tempo-disparo-android.png)
+![Escolha do modo de disparo no Android. A opção S · Seletivo está selecionada em MAN.12.](manuals/images/tempo-disparo-android.png)
 
 ### MAN - Manutenção — MAN.16 a MAN.24
 
@@ -582,7 +593,7 @@ Esta referência abrange todos os campos do formulário atual. A secção 5 deta
 
 ### CARG - Testes de Carga
 
-No grupo **CARG**, existe um ensaio **CARG.01.xx** por conector, mesmo quando vários conectores são do mesmo tipo. Os conectores de tipo 2 são apresentados como **AC Type 2**, incluindo carregadores importados anteriormente. Confirme a identificação do conector e registe o resultado e a fotografia na pergunta correspondente. Se escolher **N/A**, indique o motivo nas observações.
+No grupo **CARG**, existe um ensaio **CARG.01.xx** por conector, mesmo quando vários conectores são do mesmo tipo. Os conectores de tipo 2 são apresentados como **AC Type 2**, incluindo carregadores importados anteriormente. O catálogo e a importação Excel também aceitam **MastHood**. Confirme a identificação do conector e registe o resultado e a fotografia na pergunta correspondente. Se escolher **N/A**, indique o motivo nas observações.
 
 | Campo e verificação | Como preencher | Requisitos |
 | --- | --- | --- |

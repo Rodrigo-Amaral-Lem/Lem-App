@@ -56,7 +56,7 @@ inline QString naNotesDefault(const QJsonObject &schema, const QString &key) {
 inline QJsonObject correctedDraft(QJsonObject report) {
     auto schema = report["template"].toObject();
     const int version = schema.value("version").toInt();
-    if (report["status"] != "draft" || schema.value("frozen_upload").toBool() || version < 6 || version > 8) return report;
+    if (report["status"] != "draft" || schema.value("frozen_upload").toBool() || version < 6 || version > 10) return report;
     // Apply the same projection to editable answers and saved acknowledgements.
     MaintenanceMigration::transformPayloads(report, [](QJsonObject payload) {
         auto answers = payload["answers"].toObject();
@@ -71,7 +71,8 @@ inline QJsonObject correctedDraft(QJsonObject report) {
         }
         return payload;
     });
-    if (version == 8) return report;
+    if (version == 10) return report;
+    if (version >= 8) return MaintenanceMigration::tripModeReport(report);
     auto sections = schema["sections"].toArray();
     for (int s = 0; s < sections.size(); ++s) {
         auto section = sections[s].toObject(); auto items = section["items"].toArray();
@@ -220,7 +221,7 @@ inline QJsonObject correctedDraft(QJsonObject report) {
     for (auto section : sections) if (!order.contains(section.toObject()["id"].toString())) ordered.append(section);
     sections = ordered;
     schema["sections"] = sections; report["template"] = schema;
-    return MaintenanceMigration::tripTimeReport(MaintenanceMigration::report(report));
+    return MaintenanceMigration::tripModeReport(MaintenanceMigration::tripTimeReport(MaintenanceMigration::report(report)));
 }
 
 // Canonical connector names and order are shared with server/app/checklist.py.
@@ -242,7 +243,8 @@ inline QStringList connectorNames(QJsonValue value, QString *error) {
                                             {"CCSCOMBO2", "CCS2"},
                                             {"COMBO2", "CCS2"},
                                             {"CCS1", "CCS1"},
-                                            {"CHADEMO", "CHAdeMO"}};
+                                            {"CHADEMO", "CHAdeMO"},
+                                            {"MASTHOOD", "MastHood"}};
     QJsonArray raw = value.isArray() ? value.toArray() : QJsonArray{value};
     for (const auto entry : raw) {
         if (!entry.isString() || entry.toString().trimmed().toUpper() == "N/A")

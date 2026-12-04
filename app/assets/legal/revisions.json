@@ -1,5 +1,17 @@
 [
   {
+    "version": "2026-12-03.3",
+    "summary": "Aviso de Privacidade revisto. Nas correções de passagens ficam registados o original, a alteração, o motivo, o autor e a hora da correção. Para aprovação.",
+    "terms": "90a71c0ee0eea228a883e75a125244d90c06d5ee207defd794a3ee2d894627b6",
+    "privacy": "8bd9fa785c2d3ec14aae26aabc00af019b8cb1fb9c50bef717c9db8d3b9b5e07"
+  },
+  {
+    "version": "2026-12-03.2",
+    "summary": "Rotas de trabalho: revisões dos locais, registos de chegada e saída e envio de coordenadas e hora de partida ao Google Maps para estimar viagens. Termos e Aviso de Privacidade para aprovação.",
+    "privacy": "e5b8c69090461dc09138a6b4988019a6dd73f31d1781d817fdf293a0353285fd",
+    "terms": "90a71c0ee0eea228a883e75a125244d90c06d5ee207defd794a3ee2d894627b6"
+  },
+  {
     "version": "2026-12-03",
     "summary": "Aviso de Privacidade revisto: explica a consulta automática de versões no GitHub e o download a pedido. Para aprovação.",
     "terms": "90c7075e96b9514d9c7418595cfb92d26f4b7b4013314daf02489660ae63a7b8",

@@ -84,6 +84,7 @@ ScrollView {
     readonly property var selected: orders.find(o => o.id === selectedId) || null
     property string selectedId: ""
     property string mode: "list"
+    property string routeBack: "detail"
     property var plan: ({})
     property var editBase: null
     property var planConflicts: []
@@ -112,6 +113,14 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
     function goBack() {
+        if (mode === "route") {
+            if (controller.savingOrder) return
+            if (routePlanner.dirty || routePlanner.edited) {
+                routePlanner.confirmLeave = true
+                contentItem.contentY = 0
+            } else mode = routeBack
+            return
+        }
         if (!controller.savingOrder) mode = mode === "edit" && selectedId ? "detail" : "list"
     }
     function choose(id) { selectedId = id; mode = "detail"; }
@@ -124,6 +133,8 @@ ScrollView {
         targets = order ? order.items.slice() : []
         start.text = order ? order.start : controller.planningDay
         due.text = order ? order.due : controller.planningDay
+        startTime.text = order ? (order.start_time || "00:00") : "08:00"
+        dueTime.text = order ? (order.due_time || "23:59") : "18:00"
         search.text = ""
         mode = "edit"
     }
@@ -140,6 +151,8 @@ ScrollView {
         const fields = [
             {key: "start", label: "Data de início", base: editBase.start, local: start.text, remote: current.start, value: current.start, display: current.start},
             {key: "due", label: "Prazo", base: editBase.due, local: due.text, remote: current.due, value: current.due, display: current.due},
+            {key: "start_time", label: "Hora de início", base: editBase.start_time || "00:00", local: startTime.text, remote: current.start_time || "00:00", value: current.start_time || "00:00", display: current.start_time},
+            {key: "due_time", label: "Hora de fim", base: editBase.due_time || "23:59", local: dueTime.text, remote: current.due_time || "23:59", value: current.due_time || "23:59", display: current.due_time},
             {key: "technicians", label: "Técnicos", base: technicianIds(editBase), local: technicians.slice().sort(),
                 remote: technicianIds(current), value: technicianIds(current), display: current.technicians.map(t => t.name).join(", ")},
             {key: "targets", label: "Sequência de trabalho", base: ids(editBase.items), local: ids(targets),
@@ -164,6 +177,8 @@ ScrollView {
         switch (field.key) {
         case "start": start.text = field.value; break
         case "due": due.text = field.value; break
+        case "start_time": startTime.text = field.value; break
+        case "due_time": dueTime.text = field.value; break
         case "technicians": technicians = field.value; break
         case "targets": targets = field.value.slice(); break
         }
@@ -182,6 +197,21 @@ ScrollView {
         const done = order.items.filter(i => i.state !== "pending").length
         return done + " / " + order.items.length + " · " + (order.completed ? "Concluída" :
             !order.started ? "Agendada" : order.due < controller.planningDay ? "Em atraso" : "Em curso")
+    }
+    function orderInput() {
+        return {id: plan.id, revision: plan.revision, start: start.text, due: due.text,
+                start_time: startTime.text, due_time: dueTime.text,
+                technicians: technicians, targets: targets.map(t => t.target)}
+    }
+    function openRoute(fromEditor) {
+        routeBack = fromEditor ? "edit" : "detail"
+        const o = selected
+        const input = fromEditor ? orderInput() : {id: o.id, revision: o.revision, start: o.start, due: o.due,
+            start_time: o.start_time || "00:00", due_time: o.due_time || "23:59",
+            technicians: technicianIds(o), targets: o.items.map(t => t.target)}
+        mode = "route"
+        routePlanner.openPlan(input, fromEditor ? targets : o.items, !!(o && o.has_route),
+                              !!(o && (o.cancelled_at || o.route_closed)))
     }
     function localTime(value) { return value ? new Date(value).toLocaleString(Qt.locale("pt_PT")) : "" }
     function taskLabel(item) {
@@ -206,6 +236,16 @@ ScrollView {
             OrderButton { visible: page.mode !== "list"; text: "Voltar"; enabled: !controller.savingOrder; onClicked: page.goBack() }
         }
         Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderMessage || "" }
+        RoutePlanner {
+            id: routePlanner
+            Layout.fillWidth: true
+            visible: page.mode === "route"
+            controller: page.controller
+            onRemoved: page.mode = page.routeBack
+            onDiscardAndExit: page.mode = page.routeBack
+            onEditedChanged: if (edited) page.contentItem.contentY = 0
+            onMovingChanged: if (moving) page.contentItem.contentY = 0
+        }
         RowLayout {
             visible: page.mode === "list"
             OrderButton { text: "Atualizar"; enabled: controller.authenticated; onClicked: controller.refreshOrders() }
@@ -218,6 +258,7 @@ ScrollView {
                 required property var modelData
                 Layout.fillWidth: true
                 text: modelData.code + "   ·   " + page.result(modelData) + "\n" + modelData.start + " — " + modelData.due
+                      + (modelData.route_review ? " · Rota por rever" : "")
                 onClicked: page.choose(modelData.id)
             }
         }
@@ -257,6 +298,12 @@ ScrollView {
                 Layout.preferredWidth: detail.columns === 2 ? 220 : -1
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.selected ? page.result(detail.order) + "\nInício " + detail.order.start + " · Prazo " + detail.order.due + "\n" + detail.order.technicians.map(t => t.name).join(", ") : "" }
                 Label { Layout.fillWidth: true; visible: !!detail.order.completed; text: "Fecho · " + page.localTime(detail.order.completed); wrapMode: Text.Wrap }
+                OrderButton {
+                    visible: controller.supportsWorkRoutes && (detail.order.has_route || (page.admin && !detail.order.cancelled_at && !detail.order.completed))
+                    text: detail.order.route_review && page.admin ? "Rever rota" : detail.order.has_route ? "Ver rota" : "Planear rota"
+                    enabled: controller.authenticated
+                    onClicked: page.openRoute(false)
+                }
                 Label { Layout.fillWidth: true; visible: !!detail.order.cancelled_at; text: "Cancelamento · " + page.localTime(detail.order.cancelled_at); wrapMode: Text.Wrap }
                 RowLayout {
                     visible: page.admin && !detail.order.cancelled_at && (!detail.order.completed || detail.order.following)
@@ -444,6 +491,14 @@ ScrollView {
                 TextField { implicitHeight: 44; id: start; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Data de início"; maximumLength: 10 }
                 TextField { implicitHeight: 44; id: due; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Prazo"; maximumLength: 10 }
             }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: controller.supportsWorkRoutes
+                Label { text: "Início" }
+                TextField { id: startTime; Layout.fillWidth: true; Layout.preferredWidth: 70; Accessible.name: "Hora de início"; maximumLength: 5 }
+                Label { text: "Fim" }
+                TextField { id: dueTime; Layout.fillWidth: true; Layout.preferredWidth: 70; Accessible.name: "Hora de fim"; maximumLength: 5 }
+            }
             Label { text: "Técnicos"; font.bold: true }
             Label {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -513,11 +568,19 @@ ScrollView {
             }
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: editor.matches.length > 40; text: "Refine a pesquisa para ver os restantes IDs." }
             OrderButton {
+                id: saveOrderButton
                 text: "Guardar ordem"; Layout.fillWidth: true
                 enabled: !page.planUnavailable && !page.needsPlanReview && !page.planConflicts.length &&
                     !controller.savingOrder && controller.authenticated && page.technicians.length && page.targets.length &&
                     /^\d{4}-\d{2}-\d{2}$/.test(start.text) && /^\d{4}-\d{2}-\d{2}$/.test(due.text) && due.text >= start.text
-                onClicked: controller.saveOrder({id: page.plan.id, revision: page.plan.revision, start: start.text, due: due.text, technicians: page.technicians, targets: page.targets.map(t => t.target)})
+                    && /^([01]\d|2[0-3]):[0-5]\d$/.test(startTime.text) && /^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime.text)
+                onClicked: controller.saveOrder(page.orderInput())
+            }
+            OrderButton {
+                Layout.fillWidth: true; text: "Planear rota antes de guardar"
+                visible: controller.supportsWorkRoutes && (!page.selected || !page.selected.has_route)
+                enabled: saveOrderButton.enabled
+                onClicked: page.openRoute(true)
             }
         }
     }

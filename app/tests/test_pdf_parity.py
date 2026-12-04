@@ -58,6 +58,9 @@ for issuer in ('Lem','CSMTEC'):
     subprocess.run([str(native), str(manifest), str(native_pdf)], env=env, check=True)
     server_reader, native_reader = PdfReader(server_pdf), PdfReader(native_pdf)
     assert len(server_reader.pages) == len(native_reader.pages)
+    for reader in (server_reader, native_reader):
+        assert 'EST.01' not in reader.pages[0].extract_text()
+        assert 'EST.01' in reader.pages[1].extract_text()
     for a, b in zip(server_reader.pages, native_reader.pages):
         assert a.extract_text() == b.extract_text()
         # Font object numbers are private PDF IDs. Every drawing instruction,

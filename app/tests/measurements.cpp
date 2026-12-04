@@ -53,7 +53,7 @@ int main(int argc,char **argv) {
             QJsonObject{{"id", "keep-one"}, {"checkpoint", "MAN.21"}},
             QJsonObject{{"id", "keep-two"}, {"checkpoint", "EST.10"}}}}};
     const auto upgraded = Checklist::correctedDraft(legacy);
-    CHECK(upgraded["template"].toObject()["version"] == 8);
+    CHECK(upgraded["template"].toObject()["version"] == 10);
     CHECK(Checklist::correctedDraft(upgraded) == upgraded);
     CHECK(upgraded["payload"] == upgraded["_inflight_payload"]);
     const auto migrated = upgraded["payload"].toObject()["answers"].toObject();
@@ -112,6 +112,38 @@ int main(int argc,char **argv) {
     client.answer("MAN.13", "900", "");
     client.setAssessment("MAN.13", "OK"); CHECK(answer("MAN.13")["assessment"] == "NOK");
 
+    client.answer("MAN.12", "", "");
+    client.answer("MAN.14", "NA", QStringLiteral("Sem leitura / no reading"));
+    client.setAssessment("MAN.14", "OK");
+    CHECK(!answer("MAN.14").contains("assessment"));
+    for (const int milliseconds : {299, 300, 301}) {
+        client.answer("MAN.14", QString::number(milliseconds), "");
+        CHECK(answer("MAN.14")["assessment"] == (milliseconds <= 300 ? "OK" : "NOK"));
+    }
+    client.beginNotesEdit("MAN.14");
+    client.answer("MAN.14", "301", QStringLiteral("Âncora / field test"), true);
+    client.answer("MAN.12", "200", "");
+    CHECK(answer("MAN.14")["assessment"] == "NOK");
+    client.setAssessment("MAN.14", "OK");
+    CHECK(answer("MAN.14")["assessment"] == "OK" && answer("MAN.14")["trip_override"] == "200:301");
+    client.answer("MAN.14", "200", QStringLiteral("Âncora / field test"), true);
+    CHECK(answer("MAN.14")["assessment"] == "OK" && !answer("MAN.14").contains("trip_override"));
+    client.setAssessment("MAN.14", "NOK");
+    CHECK(answer("MAN.14")["assessment"] == "NOK");
+    client.answer("MAN.12", "Seletivo", "");
+    for (const int ms : {129, 130, 500, 501}) {
+        client.answer("MAN.14", QString::number(ms), QStringLiteral("Âncora / field test"), true);
+        const auto expected = ms >= 130 && ms <= 500 ? "OK" : "NOK";
+        client.setAssessment("MAN.14", QString(expected) == "OK" ? "NOK" : "OK");
+        CHECK(answer("MAN.14")["assessment"] == expected);
+    }
+    client.answer("MAN.14", "301", QStringLiteral("Âncora / field test"), true);
+    client.answer("MAN.12", "0 ms", "");
+    CHECK(answer("MAN.14")["assessment"] == "NOK");
+    client.setAssessment("MAN.14", "OK");
+    CHECK(answer("MAN.14")["assessment"] == "NOK");
+    CHECK(answer("MAN.14")["notes"] == QStringLiteral("Âncora / field test"));
+    client.answer("MAN.14", "", "");
     client.answer("MAN.12", "999999", "");
     client.setAssessment("MAN.14", "NOK");
     CHECK(answer("MAN.14")["notes"] == QStringLiteral("Proteção diferencial não dispara"));

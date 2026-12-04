@@ -191,9 +191,15 @@ def checks():
         assert find_visual(w.contentItem(), "pcveEdit_model").property("text") == "Modelo X"
         assert find_visual(w.contentItem(), "pcveEdit_extra.Zona").property("text") == "Parque Norte"
         assert not find_visual(w.contentItem(), "savePcve").property("enabled")
+        connectors = find_visual(w.contentItem(), "pcveEdit_connectors")
+        expected = connectors.property("text") + "; MastHood"
+        add_connector = next(item for item in connectors.parentItem().childItems()
+                             if item.property("text") == "Adicionar MastHood")
+        assert add_connector.isVisible() and QMetaObject.invokeMethod(add_connector, "clicked", Qt.ConnectionType.DirectConnection)
+        assert connectors.property("text") == expected
         js('pcveEditDialog.setField("model", "Modelo atualizado")')
         trigger("savePcve")
-        assert writes[-1] == ("station", "rev-1", {"model": "Modelo atualizado"})
+        assert writes[-1] == ("station", "rev-1", {"model": "Modelo atualizado", "connectors": expected})
         assert js('pcveEditDialog.opened && pcveEditDialog.edits.model === "Modelo atualizado"')
         assert find_visual(w.contentItem(), "pcveEditStatus").property("text") == "Falha de teste"
         assert w.grabWindow().save(str(PREVIEW_DIR / "desktop-pcve-edit.png"))

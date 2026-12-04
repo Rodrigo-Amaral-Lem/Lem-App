@@ -56,9 +56,44 @@ struct Assessment {
     QString note;
 };
 
+inline bool instantaneousTrip(const QJsonObject &answers) {
+    const auto setting = answers.value("MAN.12").toObject();
+    return !setting.contains("previous_value") &&
+           (setting["value"].toString().trimmed().isEmpty() || reading(answers, "MAN.12", 1, "ms") == 0);
+}
+
+inline bool selectiveTrip(const QJsonObject &answers) {
+    const auto setting = answers.value("MAN.12").toObject();
+    return !setting.contains("previous_value") && setting.value("value") == "Seletivo";
+}
+
+inline QString customTripBasis(const QJsonObject &answers) {
+    const auto limit = reading(answers, "MAN.12", 1, "ms");
+    const auto measured = reading(answers, "MAN.14", 1, "ms");
+    if (limit <= 0 || measured < 0) return {};
+    return QString("%1:%2").arg(limit).arg(measured);
+}
+
 inline QMap<QString, Assessment> calculate(const QJsonObject &answers, int version = 7) {
     QMap<QString, Assessment> result;
     const qint64 configuredMilliamps = reading(answers, "MAN.11");
+    if (version >= 9 && instantaneousTrip(answers)) {
+        const auto measuredMs = reading(answers, "MAN.14", 1, "ms");
+        if (measuredMs >= 0)
+            result["MAN.14"] = measuredMs <= 300 ? Assessment{"OK", {}} :
+                Assessment{"NOK", QStringLiteral("Tempo de disparo superior a 300 ms")};
+    } else if (version >= 10) {
+        const auto measuredMs = reading(answers, "MAN.14", 1, "ms");
+        const auto limit = reading(answers, "MAN.12", 1, "ms");
+        if (measuredMs >= 0) {
+            if (selectiveTrip(answers))
+                result["MAN.14"] = measuredMs >= 130 && measuredMs <= 500 ? Assessment{"OK", {}} :
+                    Assessment{"NOK", QStringLiteral("Tempo de disparo fora do intervalo de 130 a 500 ms")};
+            else if (limit > 0)
+                result["MAN.14"] = measuredMs <= limit ? Assessment{"OK", {}} :
+                    Assessment{"NOK", QStringLiteral("Tempo de disparo superior ao valor configurado")};
+        }
+    }
     if (configuredMilliamps <= 0) return result;
 
     const QString tripKey = version >= 8 ? "MAN.13" : "MAN.12";
@@ -89,13 +124,33 @@ inline QMap<QString, Assessment> calculate(const QJsonObject &answers, int versi
 }
 
 inline QJsonObject apply(QJsonObject answers, bool offerSuggestions, int version = 7,
-                         const QMap<QString, Assessment> &previousResults = {}) {
+                         const QMap<QString, Assessment> &previousResults = {}, bool tripTimeOnly = false) {
     const auto calculated = calculate(answers, version);
     const QString tripKey = version >= 8 ? "MAN.13" : "MAN.12";
     const QString earthKey = version >= 8 ? "MAN.20" : "MAN.18";
-    for (const auto &key : {tripKey, earthKey}) {
-        if (!answers.contains(key)) continue;
+    QStringList keys{tripKey, earthKey};
+    if (version >= 9) keys.append("MAN.14");
+    for (const auto &key : keys) {
+        if (!answers.contains(key) || (tripTimeOnly && key != "MAN.14")) continue;
         auto answer = answers[key].toObject();
+        if (version >= 10 && key == "MAN.14") {
+            const auto basis = customTripBasis(answers);
+            const auto verdict = answer.value("assessment");
+            const bool hasVerdict = verdict == "OK" || verdict == "NOK";
+            // During migration, preserve a custom-delay verdict entered under the older form.
+            if (tripTimeOnly && !basis.isEmpty() && hasVerdict && !answer.contains("auto_assessment"))
+                answer["trip_override"] = basis;
+            if (!basis.isEmpty() && answer.value("trip_override") == basis && hasVerdict) {
+                answer.remove("auto_assessment");
+                answers[key] = answer;
+                continue;
+            }
+            if (answer.contains("trip_override")) {
+                answer.remove("trip_override");
+                answer.remove("assessment");
+                clearSuggestion(answer);
+            }
+        }
         if (calculated.contains(key)) {
             const auto target = calculated[key];
             if (answer["assessment"].toString() != target.state ||
@@ -112,6 +167,12 @@ inline QJsonObject apply(QJsonObject answers, bool offerSuggestions, int version
             // A reading disappeared. Keep any assessment the technician has since changed.
             if (answer["assessment"] == answer["auto_assessment"]) answer.remove("assessment");
             answer.remove("auto_assessment");
+            clearSuggestion(answer);
+        }
+        // A missing/unavailable reading cannot establish a passing instantaneous trip.
+        if (version >= 9 && key == "MAN.14" && !calculated.contains(key) &&
+            answer.value("assessment") == "OK" && (instantaneousTrip(answers) || (version >= 10 && selectiveTrip(answers)))) {
+            answer.remove("assessment");
             clearSuggestion(answer);
         }
         answers[key] = answer;

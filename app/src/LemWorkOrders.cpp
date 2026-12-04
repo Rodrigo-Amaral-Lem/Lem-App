@@ -75,6 +75,7 @@ void Lem::resetOrders() {
     m_orderMessage.clear();
     m_orderReadError.clear();
     m_planningDay.clear();
+    m_supportsWorkRoutes = false;
     m_followedReports.clear();
     m_attemptedDownloads.clear();
     m_orderDownload = false;
@@ -92,6 +93,7 @@ void Lem::refreshOrders(bool planner) {
         if (token != m_token || read != m_orderRead) return;
         const auto data = QJsonDocument::fromJson(bytes).object();
         if (!data["orders"].isArray() || !data["today"].isString()) return;
+        m_supportsWorkRoutes = data["supports_routes"].toBool();
         m_orderReadError.clear();
         const auto orders = retainedOrders(data["orders"].toArray());
         QJsonArray stations;
@@ -207,6 +209,45 @@ void Lem::writeOrder(QString id, QString path, QJsonObject body) {
 
 void Lem::saveOrder(QVariantMap plan) {
     writeOrder(plan.value("id").toString(), {}, QJsonObject::fromVariantMap(plan));
+}
+
+QString Lem::routeRequest(QString action, QString id, QVariantMap data) {
+    const auto call = newOrderId();
+    const auto token = m_token;
+    QString path;
+    QString method;
+    if (action == "places") {
+        method = "GET";
+        path = "/api/route-places";
+    } else {
+        if (QUuid::fromString(id).isNull()) return {};
+        if (action == "place") {
+            method = "PUT";
+            path = "/api/route-places/" + id;
+        } else {
+            path = "/api/work-orders/" + id + "/route";
+            if (action == "view") method = "GET";
+            else if (action == "remove") method = "DELETE";
+            else if (action == "review" || action == "event" || action == "correction" || action == "preview") {
+                method = action == "preview" ? "POST" : "PUT";
+                path += "/" + action;
+            } else return {};
+        }
+    }
+    if (!authenticated()) return {};
+    request(method, path, method == "GET" ? QByteArray{} : QJsonDocument(QJsonObject::fromVariantMap(data)).toJson(),
+        [this, token, call, action](QByteArray bytes) {
+            if (token != m_token) return;
+            emit routeResponse(call, action, QJsonDocument::fromJson(bytes).toVariant(), {});
+            if (action == "review" || action == "remove" || action == "event" || action == "place" || action == "correction")
+                refreshOrders();
+        }, "application/json", [this, token, call, action](int code, QString error) {
+            if (token != m_token) return;
+            const auto detail = QJsonDocument::fromJson(error.toUtf8()).object()["detail"].toString();
+            emit routeResponse(call, action, {}, detail.isEmpty() ? "Verifique os dados, a versão do servidor e a ligação." : detail);
+            if (code == 409) refreshOrders();
+        });
+    return call;
 }
 void Lem::cancelOrder(QString id, int revision) {
     writeOrder(id, "/cancel", {{"revision", revision}});

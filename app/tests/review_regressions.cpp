@@ -49,7 +49,7 @@ struct LemReviewTest {
         QFile cache(client.cacheDir() + "/cache.json");
         if (!cache.open(QIODevice::ReadOnly)) return false;
         const auto saved = QJsonDocument::fromJson(cache.readAll()).object()["reports"].toObject()[id].toObject();
-        const bool passed = updated["template"].toObject()["version"] == 8 && client.m_current.value("id").toString().isEmpty()
+        const bool passed = updated["template"].toObject()["version"] == 10 && client.m_current.value("id").toString().isEmpty()
             && answers["MAN.24"].toObject()["notes"] == "Preservar antes de abrir"
             && answers["MAN.11"].toObject()["value"] == "30 mA" && !answers.contains("MAN.23")
             && updated["_inflight_payload"] == updated["payload"]

@@ -62,7 +62,7 @@ bool retryableCorrectionIdentity(const QJsonObject &report) {
 
 bool historicalForm(const QJsonObject &report) {
     const int version = report["template"].toObject()["version"].toInt();
-    return version == 6 || version == 7;
+    return version >= 6 && version <= 9;
 }
 
 bool pendingHistoricalCorrection(const QJsonObject &report) {
@@ -857,7 +857,7 @@ void Lem::syncNext(int index, QString notice) {
         // payload and evidence checkpoints for an ordinary historical closure.
         auto receipts = r;
         if (r["status"] == "closed" && historicalForm(r) &&
-            remoteTemplate["version"].toInt() == 8 && !remoteTemplate["frozen_upload"].toBool())
+            remoteTemplate["version"].toInt() == 10 && !remoteTemplate["frozen_upload"].toBool())
             receipts = editableProjection(r);
         const auto storedPayload = remote.value("stored_payload");
         const auto matchesReceipt = [&remote, &storedPayload](const QJsonValue &saved) {

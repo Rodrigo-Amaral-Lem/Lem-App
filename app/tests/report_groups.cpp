@@ -16,7 +16,7 @@
 struct LemReviewTest {
     static bool run(Lem &c, const QString &root, const QString &pdfPath) {
         c.demo();
-        CHECK(c.m_template["version"].toInt() == 8);
+        CHECK(c.m_template["version"].toInt() == 10);
         const auto sourceId = c.m_current["id"].toString();
         c.answer("QVE.01", "OK", "Botoneira comum");
         c.answer("QVE.02", "NOK", "Substituir contacto");

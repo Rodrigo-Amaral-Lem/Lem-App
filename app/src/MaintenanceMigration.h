@@ -256,4 +256,50 @@ inline QJsonObject tripTimeReport(QJsonObject result) {
     }
     return result;
 }
+inline QJsonObject tripModeReport(QJsonObject report) {
+    auto schema = report["template"].toObject();
+    const int version = schema["version"].toInt();
+    if ((version != 8 && version != 9) || report["status"] != "draft") return report;
+    QFile file(":/shared/checklist-v1.json");
+    if (!file.open(QIODevice::ReadOnly)) return report;
+    QJsonObject definitions;
+    for (const auto group : QJsonDocument::fromJson(file.readAll()).object()["sections"].toArray())
+        for (const auto row : group.toObject()["items"].toArray())
+            definitions[row.toObject()["id"].toString()] = row;
+    auto sections = schema["sections"].toArray();
+    for (qsizetype i = 0; i < sections.size(); ++i) {
+        auto group = sections[i].toObject();
+        if (group["id"] != "MAN") continue;
+        auto items = group["items"].toArray();
+        for (qsizetype j = 0; j < items.size(); ++j) {
+            auto item = items[j].toObject();
+            const auto key = item["id"].toString();
+            if (key != "MAN.12" && key != "MAN.14") continue;
+            item["help"] = definitions[key].toObject()["help"];
+            if (key == "MAN.12") {
+                item["instantaneous_default"] = true;
+                item["trip_modes"] = true;
+                item["optional"] = true;
+            }
+            items[j] = item;
+        }
+        group["items"] = items;
+        sections[i] = group;
+    }
+    schema["sections"] = sections;
+    schema["version"] = 10;
+    report["template"] = schema;
+    transformPayloads(report, [version](QJsonObject payload) {
+        if (payload["answers"].isObject()) {
+            const auto answers = payload["answers"].toObject();
+            const auto previous = answers.value("MAN.14").toObject();
+            const bool keepNote = version == 9 && MaintenanceRules::instantaneousTrip(answers)
+                                  && previous.value("auto_assessment") == "NOK";
+            payload["answers"] = MaintenanceRules::apply(answers, !keepNote, 10, {}, true);
+        }
+        return payload;
+    });
+    return report;
+}
+
 } // namespace MaintenanceMigration

@@ -549,7 +549,8 @@ QNetworkReply *Lem::request(QString method, QString path, QByteArray body, Callb
     req.setRawHeader("X-Lem-Client-Platform", NetworkSecurity::clientPlatform());
     req.setRawHeader("X-Lem-Work-Orders", "1");
     // The server sends nothing while it renders a PDF/ZIP with many photographs.
-    const bool exporting = path.endsWith("/pdf") || path.endsWith("/bundle");
+    const bool exporting = path.endsWith("/pdf") || path.endsWith("/bundle") ||
+                           path.endsWith("/route/preview") || path.endsWith("/route");
     req.setTransferTimeout(restoring ? 8000 : exporting ? 180000 : 30000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, content);
     const auto requestToken = restoring ? m_pendingSessionToken : m_token;
@@ -1553,7 +1554,7 @@ void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
     const int version = m_template["version"].toInt();
     if (version >= 7 && valueChanged &&
         (key == "MAN.11" || key == (version >= 8 ? "MAN.13" : "MAN.12") ||
-         key == (version >= 8 ? "MAN.20" : "MAN.18"))) {
+         key == (version >= 8 ? "MAN.20" : "MAN.18") || (version >= 9 && (key == "MAN.12" || key == "MAN.14")))) {
         const auto previousResults = MaintenanceRules::calculate(payload.value("answers").toObject(), version);
         answers = MaintenanceRules::apply(answers, true, version, previousResults);
     }
@@ -1595,8 +1596,13 @@ void Lem::setAssessment(QString key, QString assessment) {
     auto payload = m_current["payload"].toObject();
     auto answers = payload["answers"].toObject();
     auto answer = answers[key].toObject();
-    // An explicit OK/NOK may have an unavailable measurement. Keep that
-    // reading when changing the outcome. Switching from N/A starts a new test.
+    const int version = m_template["version"].toInt();
+    const bool fixedTrip = (version >= 9 && MaintenanceRules::instantaneousTrip(answers))
+                           || (version >= 10 && MaintenanceRules::selectiveTrip(answers));
+    if (key == "MAN.14" && fixedTrip &&
+        (assessment == "OK" || MaintenanceRules::reading(answers, key, 1, "ms") >= 0)) return;
+    // Keep an unavailable reading when changing its manually selected outcome.
+    // Switching from N/A starts a new test.
     const bool wasNotTested = Measurements::notApplicable(answer["value"].toString())
         && (!explicitAssessment || answer.value("assessment").toString().isEmpty());
     if (answer["assessment"] == assessment && !wasNotTested) return;
@@ -1607,6 +1613,10 @@ void Lem::setAssessment(QString key, QString assessment) {
     if (assessment == "NOK") MaintenanceRules::suggest(answer, nokNote);
     answer["assessment"] = assessment;
     answer.remove("auto_assessment");
+    if (key == "MAN.14" && version >= 10) {
+        const auto basis = MaintenanceRules::customTripBasis(answers);
+        if (!basis.isEmpty()) answer["trip_override"] = basis;
+    }
     answers[key] = answer;
     // A manual OK cannot override a measured failure; custom notes still survive.
     if (m_template["version"].toInt() >= 7) answers = MaintenanceRules::apply(answers, false, m_template["version"].toInt());
@@ -2605,7 +2615,8 @@ void Lem::finish() {
             auto a = answers.value(id).toObject();
             auto value = a["value"].toString().trimmed();
             const auto measurementKey = m_template["version"].toInt() < 7 && Measurements::milliamp(id) ? Measurements::canonical(id) : item.value("measurement_key").toString(id);
-            if (Measurements::digits(measurementKey) && !value.isEmpty()) {
+            const bool selective = item["trip_modes"].toBool() && value == "Seletivo";
+            if (!selective && Measurements::digits(measurementKey) && !value.isEmpty()) {
                 bool valid = false;
                 const auto formatted = Measurements::format(measurementKey, value, &valid);
                 if (!valid) errors << id + ": valor numérico inválido";

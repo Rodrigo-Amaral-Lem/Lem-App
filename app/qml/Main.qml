@@ -3665,12 +3665,23 @@ ApplicationWindow {
                             }
                             UiTextField {
                                 objectName: "pcveEdit_" + parent.modelData.key
+                                id: pcveFieldInput
                                 Accessible.name: parent.modelData.label
                                 text: pcveEditDialog.originalValue(parent.modelData.key)
                                 readOnly: pcveEditDialog.saving
                                 selectByMouse: true
                                 Layout.fillWidth: true
                                 onTextEdited: pcveEditDialog.setField(parent.modelData.key, text)
+                            }
+                            UiButton {
+                                visible: parent.modelData.key === "connectors"
+                                text: "Adicionar MastHood"
+                                enabled: !pcveEditDialog.saving
+                                onClicked: {
+                                    const current = pcveFieldInput.text.trim()
+                                    pcveFieldInput.text = current ? current + "; MastHood" : "MastHood"
+                                    pcveEditDialog.setField("connectors", pcveFieldInput.text)
+                                }
                             }
                         }
                     }
@@ -4166,7 +4177,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     property var answer: ((serverVersionDialog.remote.payload || {}).answers || {})[modelData.id] || {}
-                                    text: modelData.id + " · " + modelData.label + "\n" + (answer.value || "Por preencher") + (answer.notes ? "\nObs.: " + answer.notes : "")
+                                    text: modelData.id + " · " + modelData.label + "\n" + (modelData.instantaneous_default && Measurements.instantaneous(answer.value) ? "Instantâneo" : answer.value || "Por preencher") + (answer.notes ? "\nObs.: " + answer.notes : "")
                                 }
                             }
                         }
@@ -6063,6 +6074,13 @@ ApplicationWindow {
                                             property bool notesRequired: !modelData.notes_disabled && (win.answerFor(modelData.id).assessment === "NOK" || answerValue === "NOK" || (!!modelData.na_notes_required && testNA))
                                             enabled: !(lem.copyingGroup === "QVE" && modelData.id.indexOf("QVE.") === 0) && !(lem.copyingGroup === "MAN" && /^MAN\.(0[4-9]|10)$/.test(modelData.id))
                                             property string answerValue: win.answerFor(modelData.id).value || ""
+                                            readonly property bool instant: !!modelData.instantaneous_default && Measurements.instantaneous(answerValue)
+                                            readonly property bool selective: !!modelData.trip_modes && answerValue === "Seletivo"
+                                            readonly property int formVersion: Number((lem.current.template || {}).version || 0)
+                                            readonly property bool fixedTripTest: modelData.id === "MAN.14" && formVersion >= 9
+                                                && !win.answerFor("MAN.12").previous_value
+                                                && (Measurements.instantaneous(win.answerFor("MAN.12").value)
+                                                    || (formVersion >= 10 && win.answerFor("MAN.12").value === "Seletivo"))
                                             readonly property string measurementId: Number((lem.current.template || {}).version || 7) < 7 && Measurements.milliamp(modelData.id) ? Measurements.canonical(modelData.id) : modelData.measurement_key || modelData.id
                                             readonly property bool testNA: Measurements.notApplicable(answerValue) && !(modelData.assessment_required && win.answerFor(modelData.id).assessment)
                                             property bool needsPhoto: modelData.photo_required && (modelData.photo_always || !testNA) && win.photographsFor(modelData.id).length === 0
@@ -6126,7 +6144,8 @@ ApplicationWindow {
                                                             checked: itemCard.modelData.reading_required && modelData !== "NA" ? win.answerFor(itemCard.modelData.id).assessment === modelData : modelData === "NA" ? itemCard.testNA : itemCard.answerValue === modelData
                                                             selectedColor: modelData === "NOK" ? win.danger : modelData === "OK" ? win.success : win.neutralAnswer
                                                             font.bold: checked
-                                                            enabled: !lem.busy
+                                                            enabled: !lem.busy && (!itemCard.fixedTripTest || checked || modelData === "NA"
+                                                                     || (modelData === "NOK" && !win.answerFor(itemCard.modelData.id).auto_assessment))
                                                             Accessible.name: itemCard.modelData.id + ", " + text
                                                             onClicked: {
                                                                 if (itemCard.modelData.reading_required && modelData !== "NA")
@@ -6148,13 +6167,35 @@ ApplicationWindow {
                                                     }
                                                 }
 
+                                                RowLayout {
+                                                    visible: win.editing && !!itemCard.modelData.trip_modes
+                                                    Layout.fillWidth: true
+                                                    Repeater {
+                                                        model: ["Instantâneo", "Seletivo"]
+                                                        UiButton {
+                                                            required property string modelData
+                                                            readonly property bool instantMode: modelData === "Instantâneo"
+                                                            objectName: instantMode ? "tripMode_I" : "tripMode_S"
+                                                            text: (instantMode ? "I · " : "S · ") + modelData
+                                                            Accessible.name: "MAN.12, " + modelData
+                                                            Layout.fillWidth: true
+                                                            Layout.minimumWidth: 0
+                                                            checked: instantMode ? itemCard.instant : itemCard.selective
+                                                            enabled: !lem.busy
+                                                            onClicked: {
+                                                                valueField.focus = false;
+                                                                lem.answer("MAN.12", instantMode ? "0 ms" : "Seletivo", notes.text);
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 UiTextField {
                                                     id: valueField
                                                     objectName: "value_" + itemCard.modelData.id
                                                     visible: win.editing && itemCard.modelData.kind === "text"
                                                     Layout.fillWidth: true
                                                     // NA is a selected state, never partially editable text.
-                                                    placeholderText: Measurements.integerReading(itemCard.measurementId) ? "Valor em " + Measurements.unit(itemCard.measurementId) + " (até 6 algarismos)" : itemCard.modelData.id === "FIN.02" ? "Nome" : /^MAN\.(14|15|16|17)$/.test(itemCard.measurementId) ? "Valor medido (ou NA)" : itemCard.modelData.reading_required ? (Measurements.unit(itemCard.measurementId) === "Ω" ? "Valor medido em Ω (ou NA)" : itemCard.modelData.id === "MAN.12" ? "Intensidade de disparo medida (ou NA)" : "Valor medido em MΩ (ou NA)") : itemCard.modelData.allow_status && (itemCard.answerValue === "OK" || (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK")) ? itemCard.answerValue + " selecionado" : Measurements.notApplicable(itemCard.answerValue) && Measurements.digits(itemCard.measurementId) ? "NA" : Measurements.digits(itemCard.measurementId) ? (Measurements.unit(itemCard.measurementId) === "V" ? "Ex.: 238,3" : "Ex.: 4564,4") : "Valor / resultado (ou NA)"
+                                                    placeholderText: itemCard.selective ? "Seletivo" : itemCard.instant ? "Instantâneo" : Measurements.integerReading(itemCard.measurementId) ? "Valor em " + Measurements.unit(itemCard.measurementId) + " (até 6 algarismos)" : itemCard.modelData.id === "FIN.02" ? "Nome" : /^MAN\.(14|15|16|17)$/.test(itemCard.measurementId) ? "Valor medido (ou NA)" : itemCard.modelData.reading_required ? (Measurements.unit(itemCard.measurementId) === "Ω" ? "Valor medido em Ω (ou NA)" : itemCard.modelData.id === "MAN.12" ? "Intensidade de disparo medida (ou NA)" : "Valor medido em MΩ (ou NA)") : itemCard.modelData.allow_status && (itemCard.answerValue === "OK" || (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK")) ? itemCard.answerValue + " selecionado" : Measurements.notApplicable(itemCard.answerValue) && Measurements.digits(itemCard.measurementId) ? "NA" : Measurements.digits(itemCard.measurementId) ? (Measurements.unit(itemCard.measurementId) === "V" ? "Ex.: 238,3" : "Ex.: 4564,4") : "Valor / resultado (ou NA)"
                                                     rightPadding: Measurements.digits(itemCard.measurementId) ? 38 : 12
                                                     UiLabel {
                                                         anchors.right: parent.right
@@ -6162,13 +6203,13 @@ ApplicationWindow {
                                                         anchors.verticalCenter: parent.verticalCenter
                                                         text: Measurements.unit(itemCard.measurementId)
                                                         color: win.mutedInk
-                                                        visible: Measurements.digits(itemCard.measurementId) > 0 && !Measurements.notApplicable(itemCard.answerValue) && itemCard.answerValue !== "OK" && itemCard.answerValue !== "NOK"
+                                                        visible: !itemCard.instant && !itemCard.selective && Measurements.digits(itemCard.measurementId) > 0 && !Measurements.notApplicable(itemCard.answerValue) && itemCard.answerValue !== "OK" && itemCard.answerValue !== "NOK"
                                                     }
                                                     validator: RegularExpressionValidator {
                                                         regularExpression: Measurements.editorPattern(itemCard.measurementId)
                                                     }
                                                     inputMethodHints: Measurements.digits(itemCard.measurementId) ? Qt.ImhFormattedNumbersOnly : Qt.ImhNone
-                                                    text: itemCard.measurementId === "MAN.18" && Measurements.notApplicable(itemCard.answerValue) ? "NA" : Measurements.editorText(itemCard.measurementId, win.answerFor(itemCard.modelData.id).value)
+                                                    text: itemCard.selective ? "" : itemCard.measurementId === "MAN.18" && Measurements.notApplicable(itemCard.answerValue) ? "NA" : Measurements.editorText(itemCard.measurementId, win.answerFor(itemCard.modelData.id).value)
                                                     enabled: !lem.busy
                                                     selectByMouse: true
                                                     Accessible.name: itemCard.modelData.label
@@ -6266,7 +6307,7 @@ ApplicationWindow {
                                                 }
                                                 UiLabel {
                                                     visible: !win.editing
-                                                    text: "Resposta: " + (Measurements.format(itemCard.measurementId, itemCard.answerValue) || itemCard.answerValue || (itemCard.modelData.optional ? "Opcional" : "Por preencher")) + (win.answerFor(itemCard.modelData.id).assessment ? " · " + win.answerFor(itemCard.modelData.id).assessment : "")
+                                                    text: "Resposta: " + (itemCard.instant ? "Instantâneo" : Measurements.format(itemCard.measurementId, itemCard.answerValue) || itemCard.answerValue || (itemCard.modelData.optional ? "Opcional" : "Por preencher")) + (win.answerFor(itemCard.modelData.id).assessment ? " · " + win.answerFor(itemCard.modelData.id).assessment : "")
                                                     font.bold: true
                                                     color: (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK") ? win.danger : itemCard.answerValue === "OK" ? win.success : win.mutedInk
                                                     wrapMode: Text.Wrap
