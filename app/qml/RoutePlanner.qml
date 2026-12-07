@@ -25,6 +25,7 @@ ColumnLayout {
     property bool confirmLeave: false
     property bool dirty: false
     property string errorText: ""
+    property string placesError: ""
     property string edited: ""
     property string insertBefore: ""
     property string moving: ""
@@ -57,7 +58,11 @@ ColumnLayout {
 
     function call(action, data, id) {
         const key = controller.routeRequest(action, id || order.id, data || {})
-        if (!key) { errorText = "É necessária uma ligação ao servidor."; return false }
+        if (!key) {
+            if (action === "places") placesError = "É necessária uma ligação ao servidor para carregar os locais."
+            else errorText = "É necessária uma ligação ao servidor."
+            return false
+        }
         const next = Object.assign({}, calls)
         next[key] = epoch
         calls = next
@@ -73,16 +78,16 @@ ColumnLayout {
         existing = hasRoute
         readOnly = locked
         errorText = ""; edited = ""; moving = ""; insertBefore = ""; editPlace = false; confirmRemove = false
-        places = []; view = ({}); forecast = ({}); editing = !hasRoute; arranging = !hasRoute
+        places = []; placesError = ""; view = ({}); forecast = ({}); editing = !hasRoute; arranging = !hasRoute
         const work = targets.filter(t => !t.state || t.state === "pending").map(t =>
                 ({kind:"item", id:t.target, minutes:120}))
         draft = {departure:null, steps:[{kind:"start", id:"start", place:null}].concat(work, [{kind:"end", id:"end", place:null}])}
         dirty = false; confirmLeave = false
         loading = hasRoute
-        if (hasRoute) call("view")
+        if (hasRoute) refreshView()
         if (administrator && !locked) call("places")
     }
-    function refreshView() { loading = true; call("view") }
+    function refreshView() { loading = call("view") }
     function changed(list, departure) {
         epoch++
         dirty = true
@@ -105,7 +110,33 @@ ColumnLayout {
         return point ? point.name : "Escolher local"
     }
     function title(s) {
-        return ({start:"Partida",end:"Chegada",item:"Intervenção",visit:"Visita",night:"Passagem de dia"})[s.kind] + " · " + placeName(s)
+        if (s.kind === "item") {
+            const item = items.find(row => row.target === s.id) || {}
+            const kind = {preventive:"Preventiva",corrective:"Corretiva",commissioning:"Comissionamento"}[item.kind] || "Intervenção"
+            const reference = item.reference || item.contract || ""
+            return kind + (reference ? " · " + reference : "") + " · " + placeName(s)
+        }
+        return ({start:"Partida",end:"Chegada",visit:"Visita",night:"Passagem de dia"})[s.kind] + " · " + placeName(s)
+    }
+    function forecastProvider() {
+        if (forecast.traffic_provider !== undefined) return forecast.traffic_provider
+        // Earlier servers omitted the provider for Google. A pending leg
+        // between different coordinates used Google even if it rounded to zero.
+        const rows = forecast.rows || []
+        const coordinate = value => Number(String(value).replace(",", "."))
+        for (let i = 1; i < rows.length; i++) {
+            const leg = rows[i]
+            if (leg.seconds > 0) return "google"
+            if (leg.actual && (leg.actual.arrived || leg.actual.departed)) continue
+            const from = rows[i - 1].point
+            const to = leg.point
+            if (!from || !to || (from.id && from.id === to.id && from.revision === to.revision)) continue
+            const lat = coordinate(from.latitude), lon = coordinate(from.longitude)
+            const nextLat = coordinate(to.latitude), nextLon = coordinate(to.longitude)
+            if ([lat, lon, nextLat, nextLon].every(Number.isFinite) && (lat !== nextLat || lon !== nextLon))
+                return "google"
+        }
+        return ""
     }
     function duration(seconds) {
         const minutes = Math.ceil(seconds / 60)
@@ -160,6 +191,11 @@ ColumnLayout {
             const current = planner.calls[callId] === planner.epoch
             const copy = Object.assign({}, planner.calls); delete copy[callId]; planner.calls = copy
             if (!current && action !== "places" && action !== "place") return
+            if (action === "places") {
+                planner.placesError = error || ""
+                if (!error) planner.places = result
+                return
+            }
             if (action === "view") planner.loading = false
             if (action === "correction") {
                 corrections.finished(error)
@@ -167,9 +203,7 @@ ColumnLayout {
                 return
             }
             if (error) { planner.errorText = error; return }
-            if (action === "places") {
-                planner.places = result
-            } else if (action === "place") {
+            if (action === "place") {
                 planner.places = planner.places.filter(p => p.id !== result.id).concat([result])
                 stepForm.currentPlace = result.id; planner.editPlace = false
                 if (planner.editing) planner.changed(planner.steps, planner.draft.departure)
@@ -177,7 +211,12 @@ ColumnLayout {
             } else if (action === "view") {
                 planner.view = result; planner.draft = result.plan; planner.forecast = result; planner.errorText = result.error || ""
                 planner.order = result.order
-                planner.items = result.items
+                // The route view contains the current sequence. The order catalogue
+                // also identifies the visit kind, reference and preventive contract.
+                const listed = (controller.workOrders || []).find(o => o.id === result.order.id)
+                const details = listed ? listed.items : planner.items
+                planner.items = result.items.map(row => Object.assign({},
+                    details.find(item => item.target === row.target), row))
                 planner.readOnly = !result.allow_edit
                 if (planner.administrator && result.receipt)
                     Qt.callLater(function() {
@@ -208,6 +247,7 @@ ColumnLayout {
     }
     BusyIndicator { running: planner.loading || !!Object.keys(planner.calls).length; visible: running; Layout.alignment: Qt.AlignHCenter }
     Caption { visible: !!text; text: planner.errorText; color: "#9b3431" }
+    Caption { visible: !!text; text: planner.placesError; color: "#9b3431" }
     Caption { visible: !!text; text: (planner.view.changes || []).join("\n"); color: "#77531b" }
     Caption { visible: !!planner.view.closed; text: "Histórico da rota · horas de Portugal continental"; font.bold: true }
     RouteCorrections {
@@ -221,9 +261,16 @@ ColumnLayout {
         color: "#77531b"
     }
     Action {
-        visible: !!planner.errorText && !planner.editPlace
+        visible: (!!planner.placesError || !!planner.errorText) && !planner.editPlace
         text: "Tentar novamente"
-        onClicked: planner.existing && !planner.editing ? planner.refreshView() : planner.calculate()
+        enabled: !Object.keys(planner.calls).length
+        onClicked: {
+            if (planner.placesError) planner.call("places")
+            if (planner.errorText) {
+                if (planner.existing && !planner.editing) planner.refreshView()
+                else planner.calculate()
+            }
+        }
     }
     ColumnLayout {
         Layout.fillWidth: true
@@ -425,9 +472,9 @@ ColumnLayout {
     }
     Caption {
         visible: !!planner.forecast.rows && !planner.view.closed && !!text
-        text: planner.forecast.traffic_provider === "tomtom"
-              ? "Previsão com trânsito · " + planner.forecast.attribution
-              : planner.forecast.traffic_provider === "" ? "" : "Google Maps"
+        readonly property string provider: planner.forecastProvider()
+        text: provider === "tomtom" ? "Previsão com trânsito · " + planner.forecast.attribution
+              : provider === "google" ? "Google Maps" : ""
         font.bold: true
     }
     Action {

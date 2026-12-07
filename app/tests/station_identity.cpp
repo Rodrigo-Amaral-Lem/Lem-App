@@ -13,6 +13,30 @@
 #include <utility>
 #define CHECK(x) do { if (!(x)) {qCritical()<<"FAIL"<<__LINE__<<#x; return false;} } while(false)
 struct LemReviewTest {
+    static bool invalidReplacementRetiresPreview(const QString &root) {
+        Lem client(root);
+        client.m_user = QJsonObject{{"role", "admin"}};
+        client.m_token = "local-test-session";
+        client.m_contract = "first-contract";
+        const auto path = root + "/replacement.xlsx";
+        for (const bool emptyFile : {false, true}) {
+            if (emptyFile) {
+                QFile file(path);
+                CHECK(file.open(QIODevice::WriteOnly));
+            }
+            client.m_excel = "previous workbook";
+            client.m_importInfo = QJsonObject{{"ids_contract", client.m_contract}};
+            client.m_excelImportPath = "/api/contracts/" + client.m_contract + "/import";
+            client.m_preview = QJsonObject{{"records", QJsonArray{QJsonObject{{"external_id", "PREVIOUS"}}}}};
+            client.analyseContractIds(QUrl::fromLocalFile(path), client.m_contract);
+            CHECK(client.message() == (emptyFile ? "Não foi possível ler o Excel." : "Não foi possível abrir o Excel."));
+            CHECK(client.m_excel.isEmpty() && client.m_preview.isEmpty() && client.m_importInfo.isEmpty());
+            client.commitExcel();
+            CHECK(!client.busy());
+        }
+        return true;
+    }
+
     static bool cachedPcveFields() {
         const QJsonObject legacy{{"address", "MÝA Charging / Ação na Âncora"}, {"serial", "Ý001"},
                                  {"location", "Local antigo"}, {"site_id", "Outro"},
@@ -277,6 +301,7 @@ int main(int argc, char **argv) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     }
     if (!LemReviewTest::cachedPcveFields()) return 1;
+    if (!LemReviewTest::invalidReplacementRetiresPreview(root.path())) return 1;
     Lem controller(root.path());
     const bool passed = live ? LemReviewTest::live(controller, args[2], args[3])
                              : LemReviewTest::run(controller, root.path());

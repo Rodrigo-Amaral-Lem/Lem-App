@@ -5,6 +5,9 @@
 // Smoke/screenshot flags use controlled startup paths for automated validation.
 
 #include <QGuiApplication>
+#ifdef Q_OS_ANDROID
+#include <QDesktopServices>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -102,6 +105,10 @@ int main(int argc, char **argv) {
 #endif
     const auto storage = smoke || screenshot ? temp.path() : AppStorage::prepare();
     Lem lem(storage);
+#ifdef Q_OS_ANDROID
+    if (lem.entraAuth())
+        QDesktopServices::setUrlHandler("com.loadingelectricmobility.lem", &lem, "microsoftReturnReceived");
+#endif
 #ifdef LEM_RELEASE_PLATFORM
     const QString platform = QStringLiteral(LEM_RELEASE_PLATFORM);
 #else

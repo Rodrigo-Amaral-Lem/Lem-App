@@ -4388,6 +4388,7 @@ ApplicationWindow {
         objectName: "accountDialog"
         property string documentError: ""
         property bool manualUpdateCheck: false
+        property bool chooseMicrosoftAccount: false
         palette: lightPalette
         background: Rectangle {
             color: "#ffffff"
@@ -4398,6 +4399,9 @@ ApplicationWindow {
         title: "Conta e ligação"
         onClosed: {
             passwordField.clear();
+            if (chooseMicrosoftAccount)
+                emailField.clear();
+            chooseMicrosoftAccount = false;
             documentError = "";
             manualUpdateCheck = false;
             win.debugTapCount = 0;
@@ -4554,17 +4558,23 @@ ApplicationWindow {
                     width: parent.width
                     spacing: 5
                     UiLabel {
-                        visible: !lem.entraAuth
-                        text: "Email"
+                        id: loginEmailLabel
+                        visible: !lem.entraAuth || loginDialog.chooseMicrosoftAccount
+                        text: lem.entraAuth ? "Email da conta LEM" : "Email"
                     }
                     UiTextField {
-                        visible: !lem.entraAuth
+                        visible: !lem.entraAuth || loginDialog.chooseMicrosoftAccount
                         id: emailField
                         implicitHeight: win.touchHeight
                         Accessible.name: "Email"
                         width: parent.width
                         inputMethodHints: Qt.ImhEmailCharactersOnly
                         selectByMouse: true
+                        EnterKey.type: loginDialog.chooseMicrosoftAccount ? Qt.EnterKeyDone : Qt.EnterKeyDefault
+                        onAccepted: {
+                            if (loginDialog.chooseMicrosoftAccount)
+                                Qt.inputMethod.hide();
+                        }
                     }
                     UiLabel {
                         visible: !lem.entraAuth
@@ -4586,7 +4596,9 @@ ApplicationWindow {
                     UiButton {
                         primary: true
                         implicitHeight: win.touchHeight
-                        text: lem.waitingForMicrosoft ? "Cancelar entrada" : lem.entraAuth ? "Entrar com Microsoft" : "Entrar"
+                        text: lem.waitingForMicrosoft ? "Cancelar entrada"
+                              : loginDialog.chooseMicrosoftAccount ? "Continuar com esta conta"
+                              : lem.entraAuth ? "Entrar com Microsoft" : "Entrar"
                         width: parent.width
                         enabled: lem.waitingForMicrosoft || !win.networkActivity
                         onClicked: {
@@ -4598,8 +4610,33 @@ ApplicationWindow {
                             lem.server = selected;
                             if (lem.server !== selected)
                                 return;
-                            lem.login(emailField.text, passwordField.text);
+                            if (loginDialog.chooseMicrosoftAccount)
+                                lem.login(emailField.text, "", true);
+                            else
+                                lem.login(emailField.text, passwordField.text);
                             passwordField.clear();
+                        }
+                    }
+                    UiButton {
+                        objectName: "chooseMicrosoftAccountButton"
+                        visible: lem.entraAuth && !lem.waitingForMicrosoft
+                        enabled: !win.networkActivity
+                        text: loginDialog.chooseMicrosoftAccount ? "Usar entrada habitual" : "Entrar com outra conta"
+                        width: parent.width
+                        onClicked: {
+                            emailField.clear();
+                            loginDialog.chooseMicrosoftAccount = !loginDialog.chooseMicrosoftAccount;
+                            if (loginDialog.chooseMicrosoftAccount) {
+                                emailField.forceActiveFocus();
+                                // Keep the address above the Android keyboard when the form expands.
+                                Qt.callLater(function() {
+                                    if (loginDialog.chooseMicrosoftAccount && emailField.activeFocus) {
+                                        const labelY = loginEmailLabel.mapToItem(loginForm, 0, 0).y;
+                                        loginScroll.contentY = Math.max(0, Math.min(labelY,
+                                            loginScroll.contentHeight - loginScroll.height));
+                                    }
+                                });
+                            }
                         }
                     }
                 }

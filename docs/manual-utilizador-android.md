@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Aplicação 0.16.0 · Edição 2.28 · 4 de dezembro de 2026
+Android · Pré-release 0.16.1-rc.2 · Edição 2.30 · 7 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. Utilize o toque para selecionar opções e deslize o dedo para percorrer as perguntas. O botão de retrocesso do sistema permite regressar ao ecrã anterior quando aplicável.
 
-Este manual descreve a versão 0.15.0-rc.1 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
+Esta edição descreve a versão integrada da app e o formulário de manutenção v10. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -40,9 +40,11 @@ Instale a versão disponibilizada pela Lem. Tenha as credenciais da sua conta e 
 
 2. Confirme a **Ligação ao servidor**. **Usar servidor Lem** seleciona o piloto. Para desenvolvimento, indique **https://app-dev.loadingelectricmobility.com:4443**. Em legacy, indique o servidor da sua instalação.
 
-3. Na edição Entra, escolha **Entrar com Microsoft**, conclua a autenticação no navegador e regresse à app. Na edição legacy, preencha **Email** e **Password** e escolha **Entrar**.
+3. Na edição Entra, escolha **Entrar com Microsoft**. Após a autenticação no navegador, toque em **Regressar à LEM** quando aparecer a página **Entrada na LEM**. Na edição legacy, preencha **Email** e **Password** e escolha **Entrar**.
 
 4. Em **Contratos**, selecione o contrato e escolha **Atualizar** para obter a informação disponível no servidor.
+
+Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e escolha **Entrar com outra conta**. Indique o **Email da conta LEM** e escolha **Continuar com esta conta**. Conclua a autenticação dessa conta na Microsoft e confirme o perfil ao regressar à LEM. **Usar entrada habitual** volta à entrada com a sessão Microsoft do navegador. Se o servidor indicar que ainda não suporta a escolha de conta, contacte a administração.
 
 Ao fechar e reabrir a app, a sessão é retomada quando o servidor a confirma. Se estiver sem rede, pode continuar a usar os dados locais enquanto a app aguarda ligação. A sessão dura até oito horas em Entra e até 365 dias em legacy. A administração pode revogá-la antes. Num dispositivo partilhado, escolha **Terminar sessão** quando acabar.
 
@@ -107,16 +109,18 @@ Quando perder uma atribuição ou o servidor apagar um report que ainda tem alte
 
 O criador segue a ordem. Qualquer administrador pode geri-la ou escolher **Seguir** para receber impedimentos e a conclusão. Autorize as notificações de atribuição e início. O aviso de início é entregue com rede das 07h00 às 20h00 de Lisboa, no próprio dia.
 
+Se a app confirmar que a ordem foi guardada mas não conseguir mostrar o detalhe, escolha **Atualizar detalhe** para abrir a mesma ordem.
+
 ### Planear e acompanhar uma rota
 
 1. Ao criar a ordem, escolha **Planear rota antes de guardar**. Numa ordem existente, abra **Planear rota**. Escolha uma Sede ou um local de repouso para a partida e outra opção do catálogo para a chegada. Pode usar o mesmo local nos dois extremos. Em **Criar local**, indique o nome, a morada e as coordenadas e acrescente uma descrição.
-2. Confirme a hora de partida, inicialmente igual ao início da ordem, e a duração de cada intervenção. A previsão inicial é de duas horas por ID. A app mostra a previsão de viagem para a hora de saída. No ensaio de Dev entre os dois locais de teste, a previsão indica a fonte TomTom e o atraso de trânsito de cada trajeto. Entre pontos coincidentes ou com viagem inferior a dois minutos, a agenda considera o tempo de viagem zero.
+2. Confirme a hora de partida e a duração de cada intervenção. Os valores iniciais são a hora de início da ordem e duas horas por ID. Quando a lista de locais não carregar, escolha **Tentar novamente**. Na agenda, consulte o tipo de intervenção e a referência, quando disponível, para distinguir visitas ao mesmo PCVE. A previsão identifica Google Maps ou TomTom quando consulta esse fornecedor. Para pontos coincidentes ou viagens inferiores a dois minutos, o tempo apresentado é zero.
 3. Para visitar uma Sede ou um alojamento entre intervenções, escolha **+ Paragem**, o local e os minutos de permanência. Para terminar o dia, escolha **Dia seguinte**, o local de pernoita e a hora de saída desse local na manhã ou tarde seguinte. Pode editar, mover ou remover os dois tipos de paragem. Ao remover uma passagem de dia, as etapas prosseguem no mesmo dia.
 4. Consulte a hora prevista de chegada final. Se coincidir com o fim da ordem ou o ultrapassar, ajuste o plano ou prolongue o prazo da ordem. Confirme em **Guardar ordem com rota**. Para retirar só o plano, use **Remover rota**. Os IDs conservam a ordem e pode voltar a planear a rota.
 5. Se mudar os IDs, a sua ordem, as datas ou as horas da ordem, abra **Rever rota**. Alterar a morada ou as coordenadas de um local também pede revisão nas rotas pendentes que o usam. A app recalcula os trajetos e horários afetados. As etapas realizadas conservam o local registado nessa altura.
 6. Com ligação ao servidor, o técnico abre **Ver rota** e usa **Registar chegada** ou **Registar saída** na etapa indicada. Depois da última intervenção, registe a chegada ao destino final. Para acertar, anular ou repor um registo, o administrador abre a etapa e indica o motivo. No histórico, consulte a hora original, o autor do registo e a sequência de correções com autor, data e motivo.
 
-![Agenda da rota no Android com horas previstas para as paragens. Dados fictícios.](manuals/images/rota-android.png)
+![Agenda de uma ordem com uma corretiva e um comissionamento no mesmo PCVE. Dados fictícios.](manuals/images/rota-android.png)
 
 ### Corretivas e comissionamentos
 

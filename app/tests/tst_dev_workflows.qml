@@ -38,4 +38,31 @@ TestCase {
                              "Previsão com trânsito · atribuição de ensaio"])
             tryVerify(() => textVisible(fixture.contentItem, label), 3000, label)
     }
+
+    function test_googleAttribution_data() {
+        return [
+            {tag: "no-lookup", provider: "", finalLatitude: 41, expected: false},
+            {tag: "short-google-trip", provider: "google", finalLatitude: 42, expected: true},
+            {tag: "legacy-same-site", finalLatitude: 41, expected: false},
+            {tag: "legacy-short-trip", finalLatitude: 42, expected: true},
+            {tag: "legacy-recorded-trip", finalLatitude: 42, recorded: true, expected: false}
+        ]
+    }
+
+    function test_googleAttribution(row) {
+        fixture.displayJobs = false
+        const original = fixture.presentation
+        const forecast = {rows: [
+            {seconds: 0, point: {latitude: "41,0", longitude: "-8"}},
+            {seconds: 0, point: {latitude: row.finalLatitude, longitude: -8},
+             actual: row.recorded ? {arrived: "2026-12-04T08:30:00Z"} : {}}
+        ]}
+        if (row.provider !== undefined) forecast.traffic_provider = row.provider
+        try {
+            fixture.presentation = forecast
+            tryVerify(() => textVisible(fixture.contentItem, "Google Maps") === row.expected)
+        } finally {
+            fixture.presentation = original
+        }
+    }
 }

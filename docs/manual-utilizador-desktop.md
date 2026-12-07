@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Aplicação 0.16.0 · Edição 2.28 · 4 de dezembro de 2026
+Desktop · Pré-release 0.16.1-rc.2 · Edição 2.30 · 7 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. As ações são realizadas com o rato e o teclado. Clique nos botões e utilize a roda do rato ou a barra de deslocação para percorrer o relatório.
 
-Este manual descreve a versão 0.15.0-rc.1 e o formulário de manutenção atual. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. Todas as capturas desta edição mostram a interface desktop.
+Esta edição descreve a versão integrada da app e o formulário de manutenção v10. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. Todas as capturas desta edição mostram a interface desktop.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -43,6 +43,8 @@ Instale a app, reserve espaço para fotografias e vídeos e ligue o computador �
 3. Na edição Entra, escolha **Entrar com Microsoft**, conclua a autenticação no navegador e regresse à app. Na edição legacy, preencha **Email** e **Password** e escolha **Entrar**.
 
 4. Em **Contratos**, selecione o contrato e escolha **Atualizar** para obter a informação disponível no servidor.
+
+Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e escolha **Entrar com outra conta**. Indique o **Email da conta LEM** e escolha **Continuar com esta conta**. Conclua a autenticação dessa conta na Microsoft e confirme o perfil ao regressar à LEM. **Usar entrada habitual** volta à entrada com a sessão Microsoft do navegador. Se o servidor indicar que ainda não suporta a escolha de conta, contacte a administração.
 
 Ao reabrir a app, o servidor confirma a sessão. Sem rede, pode trabalhar com os dados locais. A sessão dura até oito horas em Entra e até 365 dias em legacy, salvo revogação. Num computador partilhado, escolha **Terminar sessão** quando acabar.
 
@@ -115,10 +117,12 @@ Quando perder uma atribuição ou o servidor apagar um report que ainda tem alte
 
 O criador segue a ordem automaticamente. Os restantes administradores podem escolher **Seguir** e qualquer administrador pode gerir a ordem. No desktop, a app descarrega os relatórios e as evidências das ordens seguidas para consulta local enquanto a sessão está iniciada.
 
+Se a app confirmar que a ordem foi guardada mas não conseguir mostrar o detalhe, escolha **Atualizar detalhe** para abrir a mesma ordem.
+
 ### Planear e acompanhar uma rota
 
 1. Ao criar a ordem, escolha **Planear rota antes de guardar**. Numa ordem existente, abra **Planear rota**. Escolha uma Sede ou um local de repouso para a partida e outra opção do catálogo para a chegada. Pode usar o mesmo local nos dois extremos. Em **Criar local**, indique o nome, a morada e as coordenadas e acrescente uma descrição.
-2. Confirme a hora de partida, inicialmente igual ao início da ordem, e a duração de cada intervenção. A previsão inicial é de duas horas por ID. A app mostra a previsão de viagem para a hora de saída. No ensaio de Dev entre os dois locais de teste, a previsão indica a fonte TomTom e o atraso de trânsito de cada trajeto. Entre pontos coincidentes ou com viagem inferior a dois minutos, a agenda considera o tempo de viagem zero.
+2. Confirme a hora de partida e a duração de cada intervenção. Os valores iniciais são a hora de início da ordem e duas horas por ID. Quando a lista de locais não carregar, escolha **Tentar novamente**. Na agenda, consulte o tipo de intervenção e a referência, quando disponível, para distinguir visitas ao mesmo PCVE. A previsão identifica Google Maps ou TomTom quando consulta esse fornecedor. Para pontos coincidentes ou viagens inferiores a dois minutos, o tempo apresentado é zero.
 3. Para visitar uma Sede ou um alojamento entre intervenções, escolha **+ Paragem**, o local e os minutos de permanência. Para terminar o dia, escolha **Dia seguinte**, o local de pernoita e a hora de saída desse local na manhã ou tarde seguinte. Pode editar, mover ou remover os dois tipos de paragem. Ao remover uma passagem de dia, as etapas prosseguem no mesmo dia.
 4. Consulte a hora prevista de chegada final. Se coincidir com o fim da ordem ou o ultrapassar, ajuste o plano ou prolongue o prazo da ordem. Confirme em **Guardar ordem com rota**. Para retirar só o plano, use **Remover rota**. Os IDs conservam a ordem e pode voltar a planear a rota.
 5. Se mudar os IDs, a sua ordem, as datas ou as horas da ordem, abra **Rever rota**. Alterar a morada ou as coordenadas de um local também pede revisão nas rotas pendentes que o usam. A app recalcula os trajetos e horários afetados. As etapas realizadas conservam o local registado nessa altura.

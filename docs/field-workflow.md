@@ -40,6 +40,8 @@ navigation on the contract card, then **Editar notas** and **Guardar**.
 
 ## Plan and follow a work-order route
 
+If saving succeeds but the order detail fails to load, choose **Atualizar detalhe** to read the saved order again. If the route planner cannot load the place list, **Tentar novamente** retries that list. The agenda shows the intervention type and its reference or contract when available, so two visits to one PCVE can be distinguished. The forecast credits the provider used for the journey estimates.
+
 In **Ordens**, administrators can choose **Planear rota antes de guardar** or add a plan to an existing order. Choose office or rest locations at both ends. Each pending ID starts with a 120-minute allowance. Change the start or end location, departure time or intervention duration as needed. Add a timed visit with **+ Paragem**, or use **Dia seguinte** to choose an overnight location and the following day's departure time. Move or remove either stop while keeping the ID sequence. The forecast must finish strictly before the order deadline.
 
 Open **Rever rota** after edits to ID membership, ordering, order bounds or the address or coordinates of a location used by pending work. The server refreshes travel estimates for the projected departures. Removing the plan preserves the order and its IDs. With a connection, assigned technicians record departures and arrivals at office or rest locations, including the final arrival after the last intervention. Administrators can correct, annul or reinstate an event with a reason. The history retains the original event, actor and dated corrections.

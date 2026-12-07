@@ -108,6 +108,7 @@ ScrollView {
         selectedId = "";
         mode = "list";
     }
+    onSelectedChanged: if (mode === "saved" && selected) mode = "detail"
     onVisibleChanged: if (visible && controller.authenticated) controller.refreshOrders()
     onModeChanged: { cancelId = ""; contentItem.contentY = 0; invalidId = ""; expanded = ""; }
     clip: true
@@ -224,7 +225,12 @@ ScrollView {
     Connections {
         target: page.controller
         ignoreUnknownSignals: true
-        function onWorkOrderSaved(id) { page.cancelId = ""; page.invalidId = ""; page.choose(id); }
+        function onWorkOrderSaved(id) {
+            page.cancelId = ""
+            page.invalidId = ""
+            page.selectedId = id
+            page.mode = page.selected ? "detail" : "saved"
+        }
     }
 
     ColumnLayout {
@@ -236,6 +242,13 @@ ScrollView {
             OrderButton { visible: page.mode !== "list"; text: "Voltar"; enabled: !controller.savingOrder; onClicked: page.goBack() }
         }
         Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderMessage || "" }
+        Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderReadError || "" }
+        OrderButton {
+            visible: page.mode === "saved" || (page.mode === "detail" && !!controller.orderReadError)
+            text: "Atualizar detalhe"
+            enabled: controller.authenticated
+            onClicked: controller.refreshOrders()
+        }
         RoutePlanner {
             id: routePlanner
             Layout.fillWidth: true

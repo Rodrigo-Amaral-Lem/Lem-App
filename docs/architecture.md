@@ -21,7 +21,9 @@ copy is not a durable edit.
 | [NetworkSecurity.h](../app/src/NetworkSecurity.h), [EvidenceMedia.h](../app/src/EvidenceMedia.h) | Reply limits/redirects and bounded native evidence handling |
 | [ServerSettings.h](../app/src/ServerSettings.h), [Theme.h](../app/src/Theme.h) | Server preference migration and appearance defaults |
 
-The Entra build opens the system browser, binds a temporary loopback endpoint, and exchanges the one-use code using PKCE. Server selection and account UUID scope offline state. The legacy build submits credentials through its existing password flow.
+The Entra build opens the system browser and exchanges a one-use code using PKCE. Android requests a native return. On a supporting server, the user taps **Regressar à LEM** in the browser to reopen the app. The app checks the returned state against its pending sign-in before exchanging the code. Desktop clients and Android clients using an earlier server receive the code through a temporary loopback endpoint. Server selection and account UUID scope offline state. The legacy build submits credentials through its existing password flow.
+
+On shared devices, **Entrar com outra conta** sends the selected email to the server and starts native sign-in with a one-use selection reference. The server requests fresh Microsoft authentication and checks that the authenticated LEM account matches the selection. **Entrar com Microsoft** continues to use the browser's existing Microsoft session.
 
 ## State and notifications
 

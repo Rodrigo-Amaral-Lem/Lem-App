@@ -560,8 +560,9 @@ QNetworkReply *Lem::request(QString method, QString path, QByteArray body, Callb
     req.setTransferTimeout(restoring ? 8000 : exporting ? 180000 : 30000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, content);
     const auto requestToken = restoring ? m_pendingSessionToken : m_token;
-    const bool sentBearer = !requestToken.isEmpty() &&
-                            path != "/api/client-compatibility" && path != "/api/login" && path != "/api/entra/exchange";
+    const bool loginRequest = path == "/api/client-compatibility" || path == "/api/login" ||
+                              path == "/api/entra/account-selection" || path == "/api/entra/exchange";
+    const bool sentBearer = !requestToken.isEmpty() && !loginRequest;
     if (sentBearer)
         req.setRawHeader("Authorization", "Bearer " + requestToken.toUtf8());
     const auto requestServer = m_server;
@@ -855,8 +856,8 @@ void Lem::cancelMicrosoftLogin() {
     status("Entrada com Microsoft cancelada.");
 }
 
-// Only the app that opened this ephemeral loopback port knows the PKCE verifier.
-void Lem::openMicrosoftLogin() {
+// Keep loopback available for older servers. Both transports complete the same pending PKCE exchange.
+void Lem::openMicrosoftLogin(const QString &selection) {
     auto listener = new QTcpServer(this);
     m_loginListener = listener;
     const auto fail = [this, listener](const QString &message) {
@@ -880,25 +881,48 @@ void Lem::openMicrosoftLogin() {
     const auto verifier = verifierBytes.toBase64(encoding);
     const auto challenge = QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(encoding);
     const auto state = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    connect(listener, &QTcpServer::newConnection, this, [this, listener, state, verifier]() {
+    const auto completeReturn = [this, listener, state, verifier](const QUrl &target) {
+        const QUrlQuery query(target);
+        const auto code = query.queryItemValue("code");
+        static const QRegularExpression validCode("^[A-Za-z0-9_-]{43}$");
+        if (m_loginListener != listener || !listener->isListening() ||
+            query.queryItemValue("state") != state || !validCode.match(code).hasMatch())
+            return false;
+        listener->close();
+        listener->deleteLater();
+        m_loginListener = nullptr;
+        status("A concluir a autenticação…");
+        request("POST", "/api/entra/exchange", json({{"code", code}, {"verifier", QString::fromLatin1(verifier)}}),
+                [this](QByteArray data) { acceptLogin(data); }, "application/json",
+                [this](int, QString) {
+                    m_busy = false;
+                    status("Não foi possível concluir a autenticação. Volte a entrar.");
+                });
+        return true;
+    };
+#ifdef Q_OS_ANDROID
+    // Qt can deliver ACTION_VIEW on Android's UI thread. The listener owns the
+    // queued connection so cancelling an attempt also retires its receiver.
+    connect(this, &Lem::microsoftReturnReceived, listener, [completeReturn](const QUrl &url) {
+        if (url.scheme() == "com.loadingelectricmobility.lem" && url.authority() == "signin" &&
+            url.path() == "/return" && !url.hasFragment())
+            completeReturn(url);
+    }, Qt::QueuedConnection);
+#endif
+    connect(listener, &QTcpServer::newConnection, this, [this, listener, completeReturn]() {
         while (auto socket = listener->nextPendingConnection()) {
             socket->setReadBufferSize(4096);
             QTimer::singleShot(5000, socket, &QObject::deleteLater);
-            auto receive = [this, listener, socket, state, verifier]() {
+            auto receive = [this, listener, socket, completeReturn]() {
                 if (!listener->isListening() || !socket->canReadLine())
                     return;
                 const auto parts = socket->readLine(4096).trimmed().split(' ');
                 const QUrl target = parts.size() == 3 ? QUrl::fromEncoded(parts[1]) : QUrl();
-                const QUrlQuery query(target);
-                const auto code = query.queryItemValue("code");
-                static const QRegularExpression validCode("^[A-Za-z0-9_-]{43}$");
-                if (parts.value(0) != "GET" || target.path() != "/lem/callback" ||
-                    query.queryItemValue("state") != state || !validCode.match(code).hasMatch()) {
+                if (parts.value(0) != "GET" || target.path() != "/lem/callback" || !completeReturn(target)) {
                     socket->write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
                     socket->disconnectFromHost();
                     return;
                 }
-                listener->close();
                 // Let the success message flush before the listener destroys its children.
                 socket->setParent(this);
                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
@@ -906,16 +930,6 @@ void Lem::openMicrosoftLogin() {
                               "Pode fechar esta janela e regressar à app LEM.");
                 socket->disconnectFromHost();
                 socket->disconnect(this);
-                listener->deleteLater();
-                m_loginListener = nullptr;
-                status("A concluir a autenticação…");
-                request("POST", "/api/entra/exchange",
-                        json({{"code", code}, {"verifier", QString::fromLatin1(verifier)}}),
-                        [this](QByteArray data) { acceptLogin(data); }, "application/json",
-                        [this](int, QString) {
-                            m_busy = false;
-                            status("Não foi possível concluir a autenticação. Volte a entrar.");
-                        });
             };
             connect(socket, &QTcpSocket::readyRead, this, receive);
             receive();
@@ -930,6 +944,11 @@ void Lem::openMicrosoftLogin() {
     query.addQueryItem("challenge", QString::fromLatin1(challenge));
     query.addQueryItem("port", QString::number(listener->serverPort()));
     query.addQueryItem("state", state);
+#ifdef Q_OS_ANDROID
+    query.addQueryItem("android_return", "true");
+#endif
+    if (!selection.isEmpty())
+        query.addQueryItem("selection", selection);
     url.setQuery(query);
     if (!QDesktopServices::openUrl(url)) {
         fail("Não foi possível abrir o navegador do sistema.");
@@ -968,9 +987,13 @@ void Lem::acceptLogin(QByteArray data) {
 
 // Recheck the server on every login attempt, before sending credentials. Cached
 // policy/offline identity never authorizes a login. The server also gates POST /login.
-void Lem::login(QString email, QString password) {
+void Lem::login(QString email, QString password, bool chooseMicrosoftAccount) {
     if (switchingBlocked() || !flushEdits())
         return;
+    if (chooseMicrosoftAccount && (!entraAuth() || email.trimmed().isEmpty())) {
+        status("Indique o email da conta LEM para continuar.");
+        return;
+    }
     if (QUrl(m_server).scheme() == "https" && !QSslSocket::supportsSsl()) {
         status(
             "Este pacote da app não tem suporte TLS funcional. Recompile incluindo as bibliotecas OpenSSL para a plataforma e consulte o diagnóstico TLS no Qt Creator.");
@@ -980,7 +1003,7 @@ void Lem::login(QString email, QString password) {
     status("A verificar a compatibilidade da versão com o servidor…");
     request(
         "GET", "/api/client-compatibility", {},
-        [this, email, password](QByteArray data) {
+        [this, email, password, chooseMicrosoftAccount](QByteArray data) {
             if (!applyClientPolicy(QJsonDocument::fromJson(data).object())) {
                 m_busy = false;
                 status(m_clientCompatibility["message"].toString());
@@ -994,7 +1017,26 @@ void Lem::login(QString email, QString password) {
                 return;
             }
             if (entraAuth()) {
-                openMicrosoftLogin();
+                if (!chooseMicrosoftAccount) {
+                    openMicrosoftLogin();
+                    return;
+                }
+                request("POST", "/api/entra/account-selection", json({{"email", email.trimmed()}}),
+                        [this](QByteArray body) {
+                            const auto selection = QJsonDocument::fromJson(body).object()["selection"].toString();
+                            static const QRegularExpression validSelection("^[A-Za-z0-9_-]{43}$");
+                            if (!validSelection.match(selection).hasMatch()) {
+                                m_busy = false;
+                                status("O servidor não confirmou a escolha da conta. Volte a tentar.");
+                                return;
+                            }
+                            openMicrosoftLogin(selection);
+                        }, "application/json", [this](int code, QString message) {
+                            m_busy = false;
+                            status(code == 404 || code == 405
+                                       ? "O servidor ainda não suporta a escolha de outra conta. Contacte a administração."
+                                       : "Não foi possível escolher a conta. " + message);
+                        });
                 return;
             }
             status("Versão compatível. A iniciar sessão…");
@@ -3307,8 +3349,17 @@ void Lem::analyseContractIds(QUrl url, QString contractId) {
 }
 
 void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
-    if (m_busy || m_user["role"] != "admin" || !online())
+    // Accepting a replacement in the picker retires the previous workbook even
+    // if the new file cannot be opened, read or analysed. Cancelling never enters here.
+    m_excel.clear();
+    m_excelImportPath.clear();
+    m_importInfo = {};
+    m_mapping = {};
+    m_preview = {};
+    if (m_busy || m_user["role"] != "admin" || !online()) {
+        emit changed();
         return;
+    }
     QFile f(localPath(url));
     if (!f.open(QIODevice::ReadOnly)) {
         status("Não foi possível abrir o Excel.");
@@ -3325,12 +3376,14 @@ void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
     }
     m_excel = excel;
     m_excelName = "import.xlsx";
-    m_excelImportPath.clear();
-    m_importInfo = {};
-    m_preview = {};
     m_busy = true;
     status("A analisar o Excel…");
     multipart("POST", "/api/imports/analyse", {}, m_excelName, m_excel, [this, stationsOnly, idsContract](QByteArray data) {
+        if (m_excel.isEmpty()) {
+            m_busy = false;
+            emit changed();
+            return;
+        }
         m_importInfo = QJsonDocument::fromJson(data).object();
         if (stationsOnly || !idsContract.isEmpty()) {
             if (stationsOnly) m_importInfo["station_catalogue"] = true;
@@ -3348,6 +3401,11 @@ void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
                 "/api/companies/" + QString::fromLatin1(QUrl::toPercentEncoding(company)) +
                     "/import-profile",
                 {}, [this](QByteArray profile) {
+                    if (m_excel.isEmpty()) {
+                        m_busy = false;
+                        emit changed();
+                        return;
+                    }
                     m_importInfo["saved_profile"] = QJsonDocument::fromJson(profile).object();
                     m_importInfo["batch_id"] = uuid();
                     m_busy = false;
@@ -3525,6 +3583,12 @@ void Lem::previewImport(const QString &path, QJsonObject mapping) {
     multipart("POST", path, {{"mapping", QString::fromUtf8(json(m_mapping))}, {"commit", "false"}},
               m_excelName, m_excel, [this, path](QByteArray data) {
                   m_busy = false;
+                  // A sheet or presentation change can invalidate this request
+                  // while its preview is still being prepared on the server.
+                  if (m_excelImportPath != path) {
+                      status("Seleção alterada. Volte a pré-visualizar o Excel.");
+                      return;
+                  }
                   const auto preview = QJsonDocument::fromJson(data).object();
                   if (!preview["records"].isArray() || !preview["errors"].isArray() ||
                       (path.startsWith("/api/contracts/") && QUuid(preview["operation_id"].toString()).isNull())) {

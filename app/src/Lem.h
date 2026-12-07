@@ -69,6 +69,7 @@ class Lem : public QObject {
     Q_PROPERTY(QString planningDay READ planningDay NOTIFY workOrderListChanged)
     Q_PROPERTY(bool supportsWorkRoutes READ supportsWorkRoutes NOTIFY workOrdersChanged)
     Q_PROPERTY(QString orderMessage READ orderMessage NOTIFY workOrdersChanged)
+    Q_PROPERTY(QString orderReadError READ orderReadError NOTIFY workOrdersChanged)
     Q_PROPERTY(bool savingOrder READ savingOrder NOTIFY workOrdersChanged)
     Q_PROPERTY(QVariantList contracts READ contracts NOTIFY contractsChanged)
     Q_PROPERTY(QVariantList interventions READ interventions NOTIFY contractsChanged)
@@ -210,7 +211,8 @@ class Lem : public QObject {
     QVariantList workCandidates() const { return m_orderCandidates.toVariantList(); }
     QString planningDay() const { return m_planningDay; }
     bool supportsWorkRoutes() const { return m_supportsWorkRoutes; }
-    QString orderMessage() const { return m_orderReadError.isEmpty() ? m_orderMessage : m_orderReadError; }
+    QString orderMessage() const { return m_orderMessage; }
+    QString orderReadError() const { return m_orderReadError; }
     bool savingOrder() const { return m_savingOrder; }
     Q_INVOKABLE void refreshOrders(bool planner = false);
     Q_INVOKABLE QString newOrderId() const;
@@ -236,7 +238,7 @@ class Lem : public QObject {
     }
     bool waitingForMicrosoft() const { return m_loginListener != nullptr; }
     Q_INVOKABLE void cancelMicrosoftLogin();
-    Q_INVOKABLE void login(QString email, QString password);
+    Q_INVOKABLE void login(QString email, QString password, bool chooseMicrosoftAccount = false);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void selectContract(QString id);
@@ -305,6 +307,7 @@ class Lem : public QObject {
     Q_INVOKABLE void saveReportPresentation(QString issuer, QString primary, QString secondary, int revision);
     Q_INVOKABLE void commitExcel();
     Q_INVOKABLE void invalidatePreview() {
+        m_excelImportPath.clear();
         m_preview = {};
         emit changed();
     }
@@ -318,6 +321,7 @@ class Lem : public QObject {
     }
     Q_INVOKABLE QString defaultExport(QString kind) const;
   signals:
+    void microsoftReturnReceived(const QUrl &url);
     void changed();
     void draftCreated(QString reportId);
     // Frequent progress updates: do not use changed() for every transferred byte.
@@ -510,7 +514,7 @@ class Lem : public QObject {
     void pumpPhotoBatch();
     void photoDownloadFinished(QString reportId, QString photoId, bool success);
     void acceptLogin(QByteArray data);
-    void openMicrosoftLogin();
+    void openMicrosoftLogin(const QString &selection = {});
     QTcpServer *m_loginListener = nullptr;
     friend struct LemReviewTest; // Isolated native regression harness; no public QML API.
     bool switchingBlocked(bool includeGroupCopy = true) const {
