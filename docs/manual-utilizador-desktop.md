@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Pré-release 0.16.1-rc.2 · Edição 2.30 · 7 de dezembro de 2026
+Desktop · Integração sobre 0.16.1-rc.2 · Edição 2.31 · 7 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -190,7 +190,7 @@ Nos campos de medição, introduza o resultado do instrumento. Quando existirem 
 
 Com MAN.11 válido, MAN.13 fica **NOK** se a leitura for menor ou igual a 50% ou maior ou igual a 105% do calibre configurado. Entre esses limites, fica OK. Exemplo: para 300 mA, 150 mA e 315 mA são NOK. A app sugere «Proteção diferencial não dispara».
 
-Em MAN.12 e MAN.14, **1s = 1000ms**. Nos modos instantâneo e seletivo, a medição determina a avaliação. Com um atraso personalizado, a app sugere **OK** até ao valor configurado inclusive e **NOK** acima dele. Pode escolher a outra avaliação. A escolha fica guardada para esse limite e essa medição. Alterar um dos valores gera nova sugestão. Por exemplo, com 400 ms configurados, uma leitura de 400 ms sugere OK e 401 ms sugere NOK. OK e NOK exigem fotografia. NOK exige também uma observação. Nos modos fixos, uma leitura indisponível permite registar uma falha justificada. Se não realizou o teste, escolha **N/A** e indique o motivo. A fotografia fica opcional.
+Em MAN.12 e MAN.14, **1s = 1000ms**. Nos modos instantâneo e seletivo, a medição determina a avaliação. Com um atraso personalizado, a app sugere **OK** até ao valor configurado inclusive e **NOK** acima dele. Pode escolher a outra avaliação. A escolha fica guardada para esse limite e essa medição. Alterar o limite ou introduzir outra medição numérica gera nova sugestão. Se escolher **Leitura indisponível (NA)** após definir manualmente OK ou NOK, mantém a avaliação e a fotografia obrigatória. Por exemplo, com 400 ms configurados, uma leitura de 400 ms sugere OK e 401 ms sugere NOK. OK e NOK exigem fotografia. NOK exige também uma observação. Nos modos fixos, uma leitura indisponível permite registar uma falha justificada. Se não realizou o teste, escolha **N/A** e indique o motivo. A fotografia fica opcional.
 
 Para MAN.20, a app usa por agora **R máximo = 50 / (MAN.11 / 1000)**, em Ω. Acima desse limite, marca NOK e sugere «Valor de terra de proteção elevado e acima do limite para o calibre da proteção diferencial configurada». Até ao limite, marca OK; se a leitura também for superior a 50 Ω, sugere «Valor de terra de proteção elevado mas dentro de limites para o calibre da proteção diferencial configurada». Para 300 mA, 166,66 Ω fica OK e 166,67 Ω fica NOK. A igualdade ao limite é aceite.
 

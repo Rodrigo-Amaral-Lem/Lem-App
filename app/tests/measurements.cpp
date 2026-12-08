@@ -157,6 +157,32 @@ int main(int argc,char **argv) {
     client.answer("MAN.14", "NA", "");
     CHECK(!answer("MAN.14").contains("assessment"));
 
+    // The unavailable-reading button keeps the technician's explicit verdict.
+    // It is distinct from choosing N/A for the entire test.
+    const auto tripNote = QStringLiteral("Ligação verificada / field check — Âncora");
+    client.answer("MAN.12", "400 ms", "");
+    for (const auto &verdict : {QString("NOK"), QString("OK")}) {
+        const auto measured = verdict == "NOK" ? "200 ms" : "450 ms";
+        client.answer("MAN.14", measured, "", true);
+        client.setAssessment("MAN.14", verdict);
+        CHECK(answer("MAN.14").contains("trip_override"));
+        client.beginNotesEdit("MAN.14");
+        client.answer("MAN.14", measured, tripNote, true);
+        client.answer("MAN.14", QStringLiteral("Não Aplicável"), tripNote, true);
+        CHECK(answer("MAN.14")["assessment"] == verdict);
+        CHECK(!answer("MAN.14").contains("trip_override"));
+        CHECK(answer("MAN.14")["notes"] == tripNote);
+        CHECK(!answer("MAN.14").contains("suggested_notes"));
+        client.answer("MAN.14", measured, tripNote, true);
+        CHECK(answer("MAN.14")["assessment"] == (verdict == "NOK" ? "OK" : "NOK"));
+        CHECK(!answer("MAN.14").contains("trip_override"));
+        client.setAssessment("MAN.14", verdict);
+        client.answer("MAN.14", "NA", tripNote);
+        CHECK(!answer("MAN.14").contains("assessment"));
+        CHECK(!answer("MAN.14").contains("trip_override"));
+        CHECK(answer("MAN.14")["notes"] == tripNote);
+    }
+
     for(const auto &section : client.sections())
         for(const auto &item : section.toMap()["items"].toList())
             client.answer(item.toMap()["id"].toString(),"NA","Sem conector/veículo disponível");

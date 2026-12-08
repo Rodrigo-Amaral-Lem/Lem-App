@@ -13,6 +13,8 @@
 struct LemReviewTest {
  static bool run(Lem &c,const QString &root) {
   c.demo();c.openReport("demo-charger");
+  // Both manual time verdicts are available without a reading under a custom limit.
+  c.answer("MAN.12", "400 ms", "");
   // Suggestions are generated only on transition; manual edits and clearing are preserved.
   for (auto section : c.m_current["template"].toObject()["sections"].toArray())
    for (auto entry : section.toObject()["items"].toArray()) {

@@ -25,7 +25,8 @@ with TemporaryDirectory(prefix='bundle-native-') as folder:
             'path':path.as_uri(), 'size':len(data),'digest':hashlib.sha256(data).hexdigest(),'uploaded':False})
     report = {'id':'local-report','charger_id':'charger','owner_id':'technician','revision':0,'status':'closed','dirty':True,
         '_conflict_remote':{'private':'must not export'}, '_inflight_payload':{'private':'must not export'},
-        'snapshot':{'charger':{'external_id':'PC-001','model':'DC60','serial':'123'},'contract':{'name':'Contrato_Évora','company':'Cliente'}},
+        '_order_item':'visit-at-this-station',
+        'snapshot':{'charger':{'external_id':'PC-001','station_id':'physical-station','model':'DC60','serial':'123'},'contract':{'name':'Contrato_Évora','company':'Cliente'}},
         'template':{'sections':[{'id':'EST','title':'Equipamento','items':[{'id':'EST.01','label':'Estado','kind':'status'}]}]},
         'payload':{'started':'2026-11-16T08:00:00Z','finished':'2026-11-16T09:15:30Z','answers':{'EST.01':{'value':'OK','notes':'Teste local'}}},
         'photos':photos, 'technician':'Técnico', 'presentation':{'issuer':'CSMTEC','revision':2,'client_logos':[]}}
@@ -39,6 +40,8 @@ with TemporaryDirectory(prefix='bundle-native-') as folder:
         identifier = "PC-001_Contrato_Évora"
         doc = json.loads(z.read(identifier + ".json"))
         assert doc['sync_pending'] and doc['owner_id']=='technician' and doc['revision']==0
+        assert doc['work_item_id'] == 'visit-at-this-station' and doc['station_id'] == 'physical-station'
+        assert '_order_item' not in doc
         assert '_conflict_remote' not in doc and '_inflight_payload' not in doc
         assert all('path' not in p and 'uploaded' not in p for p in doc['photos'])
         assert doc['identifier'] == identifier
@@ -47,6 +50,14 @@ with TemporaryDirectory(prefix='bundle-native-') as folder:
         for pid, extension, prefix in [('photo','png','fotografias'),('video','mp4','videos')]:
             name=f'{prefix}/EST.01/{identifier}_{pid}.{extension}'
             assert z.read(name)==originals[pid] and z.getinfo(name).compress_type==ZIP_STORED
+    # A downloaded report uses the server's public associations, including
+    # an explicitly unbound visit when the cached local link is stale.
+    for visit in ('acknowledged-visit', None):
+        report.update(work_item_id=visit, station_id='acknowledged-station')
+        result = run(); assert result.returncode == 0, result.stderr
+        with ZipFile(destination) as archive:
+            doc = json.loads(archive.read(identifier + '.json'))
+            assert doc['work_item_id'] == visit and doc['station_id'] == 'acknowledged-station'
     # Optional general observations and migrated historical notes must export
     # their media even when there is no answer text. Verify local PDF and ZIP.
     for checkpoint in ('SEG.07', 'SITE.06', 'QVE.14', 'EST.18', 'MAN.22', 'CARG.07', 'FIN.03', 'ANT.018'):

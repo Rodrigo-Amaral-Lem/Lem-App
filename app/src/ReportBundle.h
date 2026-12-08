@@ -86,9 +86,15 @@ class Writer {
 
 inline QJsonObject document(const QJsonObject &report) {
     QJsonObject doc;
-    for (const auto key : {"id", "charger_id", "contract_id", "owner_id", "revision", "status", "started", "finished",
+    for (const auto key : {"id", "charger_id", "station_id", "contract_id", "work_item_id", "owner_id", "revision", "status", "started", "finished",
                            "updated", "technician", "payload", "template", "snapshot", "presentation", "correction"})
         if (report.contains(key)) doc[key] = report[key];
+    // Before the first server response these links live in the local visit and
+    // charger snapshot. A server-supplied null still describes an unbound report.
+    if (!doc.contains("work_item_id"))
+        doc["work_item_id"] = report.value("_order_item");
+    if (!doc.contains("station_id"))
+        doc["station_id"] = report["snapshot"].toObject()["charger"].toObject().value("station_id");
     doc["identifier"] = ReportNaming::identifier(report);
     doc["sync_pending"] = report["dirty"].toBool();
     const auto payload = report["payload"].toObject();

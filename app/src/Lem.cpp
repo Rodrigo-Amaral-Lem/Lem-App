@@ -1588,6 +1588,10 @@ void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
     nextAnswer["notes"] = notes;
     // A missing tester reading and a not-applicable test are separate choices.
     const bool keepAssessment = readingOnly && (previous["assessment"] == "OK" || previous["assessment"] == "NOK");
+    // The unavailable-reading action keeps the operator's verdict independently
+    // of the former measured/configured pair. A new measurement recalculates it.
+    if (key == "MAN.14" && keepAssessment && isNA)
+        nextAnswer.remove("trip_override");
     if (!keepAssessment && (valueChanged || (isNA && previous.contains("assessment"))) && (wasNA || isNA || value.isEmpty() || previous["value"] == "OK" || previous["value"] == "NOK"))
         MaintenanceRules::clearSuggestion(nextAnswer);
     nextAnswer["value"] = value;
