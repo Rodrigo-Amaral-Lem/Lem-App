@@ -336,6 +336,9 @@ struct LemReviewTest {
             CHECK(!client.saveEdits(report));
             client.queueEdits(report);
             CHECK(!client.flushEdits());
+            const auto identity = client.m_user;
+            CHECK(!identity.isEmpty() && !client.logout());
+            CHECK(client.m_user == identity && client.localSaveError());
             client.m_token = "test-session-do-not-send";
             client.startSync(true);
             CHECK(!client.m_syncing && client.m_transfers.isEmpty());
@@ -361,6 +364,10 @@ struct LemReviewTest {
             CHECK(client.m_reports[report["id"].toString()].toObject()["payload"] ==
                   report["payload"]);
             CHECK(client.persist());
+            client.m_busy = true;
+            CHECK(!client.logout() && client.m_user == identity);
+            client.m_busy = false;
+            CHECK(client.logout() && client.m_user.isEmpty());
         }
         return true;
     }

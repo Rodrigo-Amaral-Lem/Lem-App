@@ -239,7 +239,8 @@ class Lem : public QObject {
     bool waitingForMicrosoft() const { return m_loginListener != nullptr; }
     Q_INVOKABLE void cancelMicrosoftLogin();
     Q_INVOKABLE void login(QString email, QString password, bool chooseMicrosoftAccount = false);
-    Q_INVOKABLE void logout();
+    // Returns true once the local session has ended. Offline sign-out is supported.
+    Q_INVOKABLE bool logout();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void selectContract(QString id);
     // Local-first report editing and synchronization.
@@ -446,7 +447,7 @@ class Lem : public QObject {
     QString cacheDir() const;
     void remember();
     void scheduleSync(int delay = 8000);
-    static void recoverOrderSyncConflict(QJsonObject &report);
+    static void restoreOfflineReport(QJsonObject &report);
     static bool independentIntervention(const QJsonObject &report);
     bool canBindInterventionDraft(const QJsonObject &report) const;
     void startSync(bool manual);
@@ -498,6 +499,7 @@ class Lem : public QObject {
     void writeOrder(QString id, QString path, QJsonObject body);
     bool orderAllowsDraft(QString target) const;
     void receiveFollowedReports();
+    static void applyConfirmedVisit(QJsonObject &report, const QJsonValue &visit);
     QJsonObject receivedPhotoPaths(QJsonObject report) const;
     QJsonArray reconcilePhotos(QJsonArray photos, const QJsonArray &serverPhotos, const QJsonArray &removed) const;
     void refreshContracts(bool fromManualSync, bool includeStations = false);

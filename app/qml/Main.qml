@@ -4387,8 +4387,20 @@ ApplicationWindow {
         id: loginDialog
         objectName: "accountDialog"
         property string documentError: ""
+        property string signOutError: ""
         property bool manualUpdateCheck: false
         property bool chooseMicrosoftAccount: false
+        function revealSignOutError() {
+            if (!signOutError || !opened)
+                return;
+            // A newly visible label has no position until the Column lays it out.
+            loginForm.forceLayout();
+            const bottom = signOutFeedback.y + signOutFeedback.height;
+            if (bottom > loginScroll.contentY + loginScroll.height)
+                loginScroll.contentY = bottom - loginScroll.height;
+            else if (signOutFeedback.y < loginScroll.contentY)
+                loginScroll.contentY = signOutFeedback.y;
+        }
         palette: lightPalette
         background: Rectangle {
             color: "#ffffff"
@@ -4403,6 +4415,7 @@ ApplicationWindow {
                 emailField.clear();
             chooseMicrosoftAccount = false;
             documentError = "";
+            signOutError = "";
             manualUpdateCheck = false;
             win.debugTapCount = 0;
             debugTapTimer.stop();
@@ -4414,6 +4427,7 @@ ApplicationWindow {
         height: Math.min(win.height - 32, 600)
         contentItem: Flickable {
             id: loginScroll
+            onHeightChanged: if (loginDialog.signOutError) Qt.callLater(loginDialog.revealSignOutError)
             // The viewport owns the width on narrow screens and after rotation.
             // The form can grow vertically while labels and fields stay inside it.
             contentWidth: width
@@ -4668,10 +4682,22 @@ ApplicationWindow {
                     enabled: !win.networkActivity
                     visible: !!lem.user.id
                     onClicked: {
-                        lem.logout();
+                        if (!lem.logout()) {
+                            loginDialog.signOutError = lem.message;
+                            Qt.callLater(loginDialog.revealSignOutError);
+                            return;
+                        }
                         loginDialog.close();
                         win.page = "catalog";
                     }
+                }
+                UiLabel {
+                    id: signOutFeedback
+                    visible: loginDialog.signOutError.length > 0
+                    text: loginDialog.signOutError
+                    color: win.danger
+                    width: parent.width
+                    wrapMode: Text.Wrap
                 }
                 UiLabel {
                     id: legalSection

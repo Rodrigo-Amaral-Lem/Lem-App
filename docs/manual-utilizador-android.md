@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Integração sobre 0.16.1-rc.2 · Edição 2.31 · 7 de dezembro de 2026
+Android · Versão 0.17.0 · Edição 2.33 · 10 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -46,7 +46,7 @@ Instale a versão disponibilizada pela Lem. Tenha as credenciais da sua conta e 
 
 Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e escolha **Entrar com outra conta**. Indique o **Email da conta LEM** e escolha **Continuar com esta conta**. Conclua a autenticação dessa conta na Microsoft e confirme o perfil ao regressar à LEM. **Usar entrada habitual** volta à entrada com a sessão Microsoft do navegador. Se o servidor indicar que ainda não suporta a escolha de conta, contacte a administração.
 
-Ao fechar e reabrir a app, a sessão é retomada quando o servidor a confirma. Se estiver sem rede, pode continuar a usar os dados locais enquanto a app aguarda ligação. A sessão dura até oito horas em Entra e até 365 dias em legacy. A administração pode revogá-la antes. Num dispositivo partilhado, escolha **Terminar sessão** quando acabar.
+Ao fechar e reabrir a app, a sessão é retomada quando o servidor a confirma. Se estiver sem rede, pode continuar a usar os dados locais enquanto a app aguarda ligação. A sessão dura até oito horas em Entra e até 365 dias em legacy. A administração pode revogá-la antes. Num dispositivo partilhado, escolha **Terminar sessão** quando acabar. Se a operação falhar, a conta continua aberta. Siga a mensagem junto ao botão e volte a tentar antes de entregar o dispositivo.
 
 Na edição Entra, o administrador abre **Gestão → Contas e acessos**, introduz o email e escolhe **Criar técnico**. O acesso aos contratos é atribuído separadamente.
 

@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Integração sobre 0.16.1-rc.2 · Edição 2.31 · 7 de dezembro de 2026
+Desktop · Versão 0.17.0 · Edição 2.33 · 10 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -46,7 +46,7 @@ Instale a app, reserve espaço para fotografias e vídeos e ligue o computador �
 
 Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e escolha **Entrar com outra conta**. Indique o **Email da conta LEM** e escolha **Continuar com esta conta**. Conclua a autenticação dessa conta na Microsoft e confirme o perfil ao regressar à LEM. **Usar entrada habitual** volta à entrada com a sessão Microsoft do navegador. Se o servidor indicar que ainda não suporta a escolha de conta, contacte a administração.
 
-Ao reabrir a app, o servidor confirma a sessão. Sem rede, pode trabalhar com os dados locais. A sessão dura até oito horas em Entra e até 365 dias em legacy, salvo revogação. Num computador partilhado, escolha **Terminar sessão** quando acabar.
+Ao reabrir a app, o servidor confirma a sessão. Sem rede, pode trabalhar com os dados locais. A sessão dura até oito horas em Entra e até 365 dias em legacy, salvo revogação. Num computador partilhado, escolha **Terminar sessão** quando acabar. Se a operação falhar, a conta continua aberta. Siga a mensagem junto ao botão e volte a tentar antes de entregar o computador.
 
 Na edição Entra, o administrador abre **Gestão → Contas e acessos**, introduz o email e escolhe **Criar técnico**. O acesso aos contratos é atribuído separadamente.
 
@@ -80,6 +80,8 @@ Com ligação ao servidor atualizado, abra **Gestão → Contas e acessos**, sel
 Selecione contratos, carregadores e respostas com o rato. Use Tab para mudar de campo e confirme a seleção antes de escrever.
 
 Em **PCVEs**, o administrador pode usar **Importar Excel** ou abrir uma ficha e escolher **Editar ficha**.
+
+Na pré-visualização do Excel, confira o ID e o número de série, incluindo os zeros à esquerda. Se a ligação falhar ao confirmar, repita a confirmação na mesma pré-visualização. A app recupera o resultado da importação e conserva as alterações entretanto feitas por outro administrador. Uma nova pré-visualização inicia outra importação.
 
 Anexe fotografias, vídeos e a imagem da assinatura a partir do computador. Alargue a janela para espaçar os controlos.
 

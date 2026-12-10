@@ -435,7 +435,7 @@ void Lem::loadUser() {
     // A .part/QSaveFile temporary is never considered complete evidence.
     for (const auto &id : m_reports.keys()) {
         auto report = m_reports[id].toObject();
-        recoverOrderSyncConflict(report);
+        restoreOfflineReport(report);
         auto photos = report["photos"].toArray();
         for (int i = 0; i < photos.size(); ++i) {
             auto photo = photos[i].toObject();
@@ -1057,9 +1057,13 @@ void Lem::login(QString email, QString password, bool chooseMicrosoftAccount) {
 }
 
 // Flush local work before clearing the session. This does not discard cached reports.
-void Lem::logout() {
-    if (switchingBlocked() || !flushEdits())
-        return;
+bool Lem::logout() {
+    if (switchingBlocked()) {
+        status("Aguarde o fim da operação em curso antes de terminar a sessão.");
+        return false;
+    }
+    if (!flushEdits())
+        return false;
     if (authenticated() || sessionPending())
         request(
             "POST", "/api/logout", "{}", [](QByteArray) {}, "application/json",
@@ -1084,6 +1088,7 @@ void Lem::logout() {
     m_deletedReports.clear();
     QFile::remove(m_root + "/last-user.json");
     status("Sessão terminada. Os rascunhos permanecem no dispositivo.");
+    return true;
 }
 
 // Refresh accessible contracts and force refresh of the selected catalogue.
@@ -1384,7 +1389,8 @@ bool Lem::openReport(QString chargerId, QString reportId) {
             m_reports[reportId] = m_current;
             emit changed();
             // A clean cached draft may have been closed on another device.
-            bool stale = (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]);
+            bool stale = m_current.value("_visit_confirmation_pending").toBool() ||
+                         !correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"];
             for (const auto &row : m_chargers)
                 for (const auto &entry : row.toObject()["reports"].toArray()) {
                     const auto summary = entry.toObject();
@@ -1520,19 +1526,38 @@ bool Lem::validRemoteReport(const QJsonObject &report, const QString &expectedId
            (report.value("status") == "draft" || report.value("status") == "closed");
 }
 
+void Lem::applyConfirmedVisit(QJsonObject &report, const QJsonValue &visit) {
+    // Older servers omit this field. Only a visit ID or an explicit null settles
+    // which visit the server associated with the closed report.
+    if (!visit.isString() && !visit.isNull()) return;
+    report["work_item_id"] = visit;
+    if (visit.isString())
+        report["_order_item"] = visit;
+    else
+        report.remove("_order_item");
+    report.remove("_visit_confirmation_pending");
+}
+
 bool Lem::getPhotos(QJsonObject report, const QString &expectedId) {
     if (!validRemoteReport(report, expectedId)) {
         m_busy = false;
         status("Resposta de report inválida. Os dados locais foram conservados.");
         return false;
     }
-    if (const auto item = report.value("work_item_id"); item.isString())
-        report["_order_item"] = item;
-    else if (const auto local = m_reports.value(expectedId).toObject(); local.contains("_order_item"))
-        report["_order_item"] = local["_order_item"];
+    const auto local = m_reports.value(expectedId).toObject();
+    const auto visit = report.value("work_item_id");
+    if (local.contains("_order_item")) report["_order_item"] = local["_order_item"];
+    if (report.value("status") == "closed") {
+        if (local.value("_visit_confirmation_pending").toBool())
+            report["_visit_confirmation_pending"] = true;
+        if (visit.isUndefined() && local.contains("work_item_id"))
+            report["work_item_id"] = local["work_item_id"];
+        applyConfirmedVisit(report, visit);
+    } else if (visit.isString()) {
+        report["_order_item"] = visit;
+    }
     m_syncConflicts.remove(report["id"].toString());
     // Metadata first; remote originals are downloaded only on explicit demand.
-    const auto local = m_reports.value(expectedId).toObject();
     report["offline_photos"] = local["offline_photos"].toBool();
     if (local["_follow_photos_released"].toBool())
         report["_follow_photos_released"] = true;
@@ -2923,9 +2948,10 @@ void Lem::exportReport(QString kind, QUrl target) {
         if (serverReport && !m_current["dirty"].toBool()) {
             // A matching frozen revision can gain evidence from another device.
             // Keep the local historical snapshot and previously downloaded paths.
-            if (received["revision"] == m_current["revision"])
+            if (received["revision"] == m_current["revision"]) {
+                applyConfirmedVisit(m_current, received.value("work_item_id"));
                 m_current["photos"] = reconcilePhotos(m_current["photos"].toArray(), received["photos"].toArray(), {});
-            else if (!getPhotos(received, rid))
+            } else if (!getPhotos(received, rid))
                 return;
         }
         m_current["contract_id"] = resolved;
@@ -3595,7 +3621,7 @@ void Lem::previewImport(const QString &path, QJsonObject mapping) {
                   }
                   const auto preview = QJsonDocument::fromJson(data).object();
                   if (!preview["records"].isArray() || !preview["errors"].isArray() ||
-                      (path.startsWith("/api/contracts/") && QUuid(preview["operation_id"].toString()).isNull())) {
+                      QUuid(preview["operation_id"].toString()).isNull()) {
                       status("O servidor devolveu uma pré-visualização inválida.");
                       return;
                   }
@@ -3613,8 +3639,8 @@ void Lem::commitExcel() {
         return;
     m_busy = true;
     status("A importar o Excel…");
-    QList<QPair<QString, QString>> fields{{"mapping", QString::fromUtf8(json(m_mapping))}, {"commit", "true"}};
-    if (!stationsOnly) fields.append({"operation_id", m_preview["operation_id"].toString()});
+    const QList<QPair<QString, QString>> fields{{"mapping", QString::fromUtf8(json(m_mapping))},
+                                                {"commit", "true"}, {"operation_id", m_preview["operation_id"].toString()}};
     multipart("POST", path, fields,
               m_excelName, m_excel, [this, stationsOnly](QByteArray data) {
                   m_busy = false;

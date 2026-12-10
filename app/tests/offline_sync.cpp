@@ -6,6 +6,7 @@
 #include "AppStorage.h"
 #include <QProcess>
 #include "ReportPdf.h"
+#include "ReportBundle.h"
 #include "TestSignature.h"
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -65,6 +66,110 @@ public slots:
     void view(const QUrl &) {} // Test PDFs must never launch an external viewer.
 };
 struct LemReviewTest {
+    static int independentVisitCopies(const QString &root) {
+        Lem client(root);
+        client.demo();
+        const auto visit = QStringLiteral("previous-visit");
+        auto source = client.m_current;
+        const auto sourceId = source["id"].toString();
+        source["revision"] = 2;
+        source["work_item_id"] = visit;
+        source["work_item_recovery"] = true;
+        source["work_item_expired"] = true;
+        source["updated"] = QStringLiteral("2026-12-01T10:00:00Z");
+        CHECK(client.getPhotos(source, sourceId));
+        CHECK(client.currentOrderReadOnly());
+        client.copyLocalReport();
+        CHECK(settled(client));
+        const auto copy = client.m_current;
+        const auto copyId = copy["id"].toString();
+        CHECK(copyId != sourceId && copy["payload"].toObject()["source_report_id"] == sourceId);
+        CHECK(!client.currentOrderReadOnly() && client.correctionAllowed(copy));
+        CHECK(!ReportBundle::document(copy)["work_item_id"].isString());
+        CHECK(client.m_reports.value(sourceId).toObject()["work_item_id"] == visit);
+        const auto note = QStringLiteral("Revisão Âncora / independent visit");
+        client.answer("FIN.03", "", note);
+        CHECK(client.m_current["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == note);
+        CHECK(client.flushEdits());
+
+        // The last full checkpoint predates the newest local note. Replay it with
+        // the visit fields an older client left in its independent copy.
+        auto legacy = client.m_current;
+        legacy["work_item_id"] = visit;
+        legacy["work_item_recovery"] = true;
+        legacy["work_item_expired"] = true;
+        CHECK(client.saveEdits(legacy));
+        client.loadUser();
+        CHECK(client.openReport({}, copyId));
+        CHECK(!client.currentOrderReadOnly() && client.correctionAllowed(client.m_current));
+        CHECK(!client.m_current.contains("_visit_confirmation_pending"));
+        CHECK(!ReportBundle::document(client.m_current)["work_item_id"].isString());
+        CHECK(client.m_current["payload"] == legacy["payload"] && client.m_current["photos"] == legacy["photos"]);
+
+        // The older client also retained the source visit on already-synced,
+        // closed copies. Authoritative downloads and real local bindings survive.
+        legacy["status"] = "closed";
+        legacy["revision"] = 3;
+        legacy["dirty"] = false;
+        client.m_reports[copyId] = legacy;
+        auto bound = copy;
+        bound["id"] = "rebound-copy";
+        bound["_order_item"] = "new-visit";
+        client.m_reports["rebound-copy"] = bound;
+        auto downloaded = source;
+        downloaded["id"] = "downloaded-copy";
+        downloaded["payload"] = copy["payload"];
+        client.m_reports["downloaded-copy"] = downloaded;
+        CHECK(client.persist());
+        client.loadUser();
+        CHECK(client.openReport({}, copyId));
+        CHECK(client.m_current.value("_visit_confirmation_pending").toBool());
+        CHECK(!ReportBundle::document(client.m_current)["work_item_id"].isString());
+        const auto pending = client.m_current;
+        // An older server can return a complete report without visit metadata.
+        // The copy stays readable offline and may be confirmed on a later open.
+        auto remote = pending;
+        remote.remove("_visit_confirmation_pending");
+        remote["updated"] = source["updated"];
+        CHECK(client.getPhotos(remote, copyId));
+        client.loadUser();
+        CHECK(client.openReport({}, copyId) && client.m_current.value("_visit_confirmation_pending").toBool());
+        remote["work_item_id"] = "return-visit";
+        CHECK(client.getPhotos(remote, copyId));
+        client.loadUser();
+        CHECK(client.openReport({}, copyId) && !client.m_current.contains("_visit_confirmation_pending"));
+        CHECK(ReportBundle::document(client.m_current)["work_item_id"] == "return-visit");
+        remote["work_item_id"] = QJsonValue::Null;
+        remote.remove("updated");
+        CHECK(client.getPhotos(remote, copyId));
+        client.loadUser();
+        CHECK(client.openReport({}, copyId) && !client.m_current.contains("_visit_confirmation_pending"));
+        CHECK(!client.m_current.contains("_order_item") && client.m_current.value("work_item_id").isNull());
+        CHECK(ReportBundle::document(client.m_reports.value("rebound-copy").toObject())["work_item_id"] == "new-visit");
+        CHECK(client.openReport({}, "downloaded-copy") && client.currentOrderReadOnly());
+        CHECK(client.m_current["work_item_id"] == visit);
+        CHECK(client.openReport({}, sourceId) && client.currentOrderReadOnly());
+
+        auto closed = client.m_reports.value(copyId).toObject();
+        CHECK(closed.value("status") == "closed");
+        closed["work_item_id"] = "return-visit";
+        CHECK(client.mergeSync(closed, true));
+        client.loadUser();
+        const auto confirmed = client.m_reports.value(copyId).toObject();
+        CHECK(confirmed["_order_item"] == "return-visit");
+        CHECK(ReportBundle::document(confirmed)["work_item_id"] == "return-visit");
+        auto legacyReceipt = confirmed;
+        legacyReceipt.remove("work_item_id");
+        CHECK(client.mergeSync(legacyReceipt, true));
+        CHECK(client.m_reports.value(copyId).toObject()["_order_item"] == "return-visit");
+        auto unboundReceipt = confirmed;
+        unboundReceipt["work_item_id"] = QJsonValue::Null;
+        CHECK(client.mergeSync(unboundReceipt, true));
+        const auto unbound = client.m_reports.value(copyId).toObject();
+        CHECK(!unbound.contains("_order_item") && ReportBundle::document(unbound)["work_item_id"].isNull());
+        return 0;
+    }
+
     static bool preservesDeletedReport(const QString &root) {
         Lem client(root);
         client.demo();
@@ -431,7 +536,7 @@ int main(int argc, char **argv) {
     QDesktopServices::setUrlHandler("file", &exportViewer, "view");
     // These integration fixtures only contact the disposable loopback server.
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.16.1"));
+    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.17.0"));
     app.setOrganizationName("Lem-Offline-Test");
     app.setApplicationName("Lem Offline Test");
     const auto args = app.arguments();
@@ -453,6 +558,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (args.size() == 1) {
+        CHECK(LemReviewTest::independentVisitCopies(temp.filePath("independent-visits")) == 0);
+        qInfo() << "PASS: independent visit copies, legacy journals, manifest and legitimate bindings";
         CHECK(LemReviewTest::preservesDeletedReport(temp.filePath("server-deleted")));
         qInfo() << "PASS: deleted report tombstone and read-only local evidence survive restart";
         const auto profile = temp.filePath("shared-profile");

@@ -87,9 +87,34 @@ QJsonObject editableProjection(QJsonObject report) {
     report["template"] = form;
     return Checklist::withoutNullOptionalAnswers(Checklist::correctedDraft(report));
 }
+
+void clearSourceVisit(QJsonObject &copy) {
+    copy.remove("work_item_id");
+    copy.remove("work_item_recovery");
+    copy.remove("work_item_expired");
+}
 } // namespace
 
-void Lem::recoverOrderSyncConflict(QJsonObject &report) {
+void Lem::restoreOfflineReport(QJsonObject &report) {
+    // Older independent copies kept the source visit but cleared the local binding
+    // and server update timestamp. A downloaded report can legitimately have the
+    // same copy provenance; its timestamp and any locally bound visit must survive.
+    const auto sourceId = report.value("payload").toObject().value("source_report_id").toString();
+    if (!sourceId.isEmpty() && sourceId != report.value("id").toString() &&
+        report.value("_order_item").toString().isEmpty() && report.value("updated").toString().isEmpty() &&
+        !report.contains("_deleted_source_id") && report.value("correction").toObject().isEmpty()) {
+        // A clean closed copy may have completed a different visit on the server.
+        // Hide the inherited ID offline until a receipt or download confirms it.
+        const auto visit = report.value("work_item_id");
+        if (visit.isString() && !visit.toString().isEmpty() && report.value("status") == "closed" &&
+            report.value("revision").toInt() > 0 && !report.value("dirty").toBool())
+            report["_visit_confirmation_pending"] = true;
+        if (!visit.isNull())
+            report.remove("work_item_id");
+        report.remove("work_item_recovery");
+        report.remove("work_item_expired");
+    }
+
     if (!report.value("dirty").toBool() || !report.value("_conflict").toBool() || report.contains("_conflict_kind"))
         return;
     const auto message = report.value("_conflict_reason").toString();
@@ -561,6 +586,12 @@ bool Lem::mergeSync(QJsonObject sent, bool complete, QJsonValue serverPhotos, bo
     for (const auto &key : {"revision", "snapshot", "template", "started"})
         if (sent.contains(key))
             latest[key] = sent[key];
+    if (complete && sent.value("status") == "closed") {
+        // A dispatcher can plan a return visit while an independent copy is offline.
+        // The accepted closure identifies the visit it actually completed. Older
+        // servers omit this field, so preserve the device's binding in that case.
+        applyConfirmedVisit(latest, sent.value("work_item_id"));
+    }
     auto photos = latest["photos"].toArray();
     const auto acknowledged = sent["photos"].toArray();
     for (int i = 0; i < photos.size(); ++i) {
@@ -839,6 +870,7 @@ void Lem::syncNext(int index, QString notice) {
             }
             r["photos"] = photos;
             r["revision"] = remote["revision"];
+            r["work_item_id"] = remote.value("work_item_id");
             if (remote.contains("station_update")) r["station_update"] = remote["station_update"];
             if (committedCorrection)
                 for (const auto &key : {"owner_id", "technician", "correction", "started", "finished", "updated", "snapshot"})
@@ -1176,6 +1208,7 @@ void Lem::syncPhotos(int index, QJsonObject r, int photoIndex) {
                         }
                         for (const auto &key : {"revision", "snapshot", "template", "started", "finished", "updated"})
                             if (saved.contains(key)) r[key] = saved[key];
+                        r["work_item_id"] = saved.value("work_item_id");
                         if (saved.contains("station_update")) r["station_update"] = saved["station_update"];
                         if (saved["correction"].toObject()["state"] == "committed")
                             for (const auto &key : {"owner_id", "technician", "correction"}) r[key] = saved[key];
@@ -1975,6 +2008,7 @@ void Lem::copyLocalReport() {
     for (const auto &key : copy.keys())
         if (key.startsWith('_'))
             copy.remove(key);
+    clearSourceVisit(copy);
     copy.remove("finished");
     copy.remove("last_sync");
     copy.remove("updated");
