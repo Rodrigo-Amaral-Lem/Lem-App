@@ -167,6 +167,7 @@ class Lem : public QObject {
     QVariantList contracts() const;
     QVariantList interventions() const;
     Q_INVOKABLE void loadCorrectiveContracts(QString stationId);
+    Q_INVOKABLE void editContractDetails(QString id, bool corrective, QVariantMap fields);
     Q_INVOKABLE void createIntervention(QString id, QVariantMap fields);
     Q_INVOKABLE void shareIntervention(QString id, QVariantMap fields);
     Q_INVOKABLE void importCorrectiveContract(QString id, QVariantMap fields, QUrl workbook);
@@ -225,6 +226,19 @@ class Lem : public QObject {
     Q_INVOKABLE bool prepareLocalRecovery(QString reportId);
     // Session/catalogue actions exposed to QML.
     Q_INVOKABLE QString connectorText(QString text) const { return Checklist::connectorText(text); }
+    Q_INVOKABLE QStringList stationConnectorOptions() const {
+        QStringList names = Checklist::connectorAliases().values();
+        names.removeDuplicates();
+        names.sort(Qt::CaseInsensitive);
+        return names;
+    }
+    Q_INVOKABLE QStringList stationConnectorEntries(QVariant value) const {
+        QString error;
+        const auto entries = Checklist::connectorNames(QJsonValue::fromVariant(value), &error);
+        if (error.isEmpty()) return entries;
+        // Keep malformed historical entries visible until the administrator replaces them.
+        return value.canConvert<QStringList>() ? value.toStringList() : QStringList{value.toString()};
+    }
     Q_INVOKABLE void demo();
     Q_INVOKABLE void useDefaultServer();
     Q_INVOKABLE QString openLegalDocument(const QString &document);
@@ -339,6 +353,7 @@ class Lem : public QObject {
     void correctiveContractsReceived(QString stationId, QVariantList contracts, QString error);
     void membershipsReceived(QString contractId, QVariantList rows, QString error);
     void interventionSaved(QString id, bool saved, QString message);
+    void contractDetailsSaved(QString id, bool saved, QString message);
     void contractsChanged();
     void contractTrashChanged();
     void chargersChanged();

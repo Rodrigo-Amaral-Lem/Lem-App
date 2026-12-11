@@ -5,7 +5,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSizeF
+from PySide6.QtCore import Property, Q_ARG, QSizeF
 from shiboken6 import delete
 
 
@@ -25,6 +25,16 @@ def install_catalogue_fixture(attrs, values, Slot):
     values["authenticated"] = True
     values["user"] = {"id": "tech-catalogue", "role": "tech", "name": "Técnico"}
     values["chargers"] = []
+    values["interventions"] = []
+    values["workOrders"] = []
+    attrs["workOrders"] = Property("QVariantList", lambda self: values["workOrders"], notify=attrs["changed"])
+    attrs["interventions"] = Property("QVariantList", lambda self: values["interventions"], notify=attrs["changed"])
+    attrs["refresh"] = Slot(name="refresh")(lambda self: None)
+    attrs["loadCorrectiveContracts"] = Slot(str, name="loadCorrectiveContracts")(lambda self, station: None)
+    attrs["stationConnectorOptions"] = Slot(result="QStringList", name="stationConnectorOptions")(
+        lambda self: ["AC Type 2", "CCS2", "MastHood"])
+    attrs["stationConnectorEntries"] = Slot("QVariant", result="QStringList", name="stationConnectorEntries")(
+        lambda self, value: ["AC Type 2"] if value == "Mennekes Tipo 2" else [])
 
     def refresh_stations(self):
         refreshes.append(True)
@@ -115,6 +125,32 @@ def wait_for_history_button(name):
 
 def checks():
     try:
+        preventive = values["contracts"]
+        values["contracts"] = []
+        job = dict(kind="corrective", station_id="station", external_id="PCVE-071",
+                   id="cor-1", reference="COR-1", contract=None)
+        values["interventions"] = [job]
+        lem.changed.emit()
+        QTest.qWait(40)
+        assert not js("canBrowseContracts")
+        coverage = {"id": "coverage", "name": "Âncora Repair"}
+        values["interventions"] = [dict(job, contract=coverage), dict(job, id="cor-2", contract=coverage)]
+        lem.changed.emit()
+        js('page="contracts"')
+        QTest.qWait(60)
+        assert js("canBrowseContracts && directoryList.count === 1")
+        js("directoryList.itemAtIndex(0).clicked()")
+        assert js('page === "interventions" && jobsPage.contractId === "coverage" && jobsPage.jobs.length === 2'), errors
+        js("navigateBack()")
+        assert js('page === "contracts"')
+        values["contracts"] = preventive
+        lem.changed.emit()
+        assert js("directoryList.count === 2")
+        js('directoryList.family = "preventive"')
+        assert js('directoryList.count === 1 && directoryList.model[0].family === "preventive"')
+        js('directoryList.family = ""')
+        values["interventions"] = []
+        lem.changed.emit()
         js('page="catalog"; showFeedback=false')
         w.setWidth(1100)
         w.setHeight(770)
@@ -132,7 +168,8 @@ def checks():
         assert js("pcveDetailsDialog.opened")
         assert find_visual(w.contentItem(), "pcveDetailsId").property("text") == "PCVE-071"
         assert not find_visual(w.contentItem(), "editPcve").isVisible()
-        for expected in ("000071", "60 kVA", "0", "AC Type 2", "Fabricante verificado", "Parque Norte"):
+        assert js('pcveDetailsDialog.currentFields.some(row => row.label === "Potência (kVA)" && row.value === "60")')
+        for expected in ("000071", "0", "AC Type 2", "Fabricante verificado", "Parque Norte"):
             assert js(f'pcveDetailsDialog.currentFields.some(row => row.value === "{expected}")'), expected
         assert not js('pcveDetailsDialog.currentFields.some(row => ["Fabricante importado", "IGNORAR"].includes(row.value))')
         assert find_visual(w.contentItem(), "pcveReport_report-1") is not None
@@ -181,6 +218,18 @@ def checks():
         assert js("pcveList.count") == 2
 
         values["user"]["role"] = "admin"
+        order = {"items": [], "technicians": [], "following": False, "start": "", "due": ""}
+        values["workOrders"] = [
+            dict(order, id="assigned", code="Assigned", technicians=[{"id": values["user"]["id"]}]),
+            dict(order, id="followed", code="Followed", following=True),
+            dict(order, id="other", code="Other"),
+        ]
+        lem.changed.emit()
+        assert js('orderPage.listedOrders.map(o => o.id).join() === "assigned,followed"')
+        js("orderPage.showUnfollowed = true")
+        assert js('orderPage.listedOrders.map(o => o.id).join() === "assigned,other"')
+        js("orderPage.showUnfollowed = false")
+        values["workOrders"] = []
         values["stations"].append(
             {"id": "unassigned", "external_id": "PCVE-SEM-CONTRATO", "updated": "rev-1", "details": {}})
         lem.changed.emit()
@@ -191,12 +240,22 @@ def checks():
         assert find_visual(w.contentItem(), "pcveEdit_model").property("text") == "Modelo X"
         assert find_visual(w.contentItem(), "pcveEdit_extra.Zona").property("text") == "Parque Norte"
         assert not find_visual(w.contentItem(), "savePcve").property("enabled")
-        connectors = find_visual(w.contentItem(), "pcveEdit_connectors")
-        expected = connectors.property("text") + "; MastHood"
-        add_connector = next(item for item in connectors.parentItem().childItems()
-                             if item.property("text") == "Adicionar MastHood")
-        assert add_connector.isVisible() and QMetaObject.invokeMethod(add_connector, "clicked", Qt.ConnectionType.DirectConnection)
-        assert connectors.property("text") == expected
+        assert not find_visual(w.contentItem(), "pcveEdit_connectors").isVisible()
+        assert find_visual(w.contentItem(), "pcveEdit_power_unit") is None
+        picker = find_visual(w.contentItem(), "pcveConnectorPicker")
+        # Scroll the actual picker into view to capture the saved catalogue controls.
+        scroll = js("editPcveScroll.contentItem")
+        scroll.setProperty("contentY", min(picker.mapToItem(scroll.property("contentItem"), QPoint(0, 0)).y() - 150,
+                                           scroll.property("contentHeight") - scroll.height()))
+        QTest.qWait(70)
+        assert w.grabWindow().save(str(PREVIEW_DIR / "desktop-pcve-connector-picker.png"))
+        for index in (1, 1, 2):
+            assert QMetaObject.invokeMethod(picker, "activated", Qt.ConnectionType.DirectConnection, Q_ARG(int, index))
+        assert js('pcveEditDialog.edits.connectors === "AC Type 2; CCS2; CCS2; MastHood"')
+        js('pcveEditDialog.changeConnectors(["AC Type 2"])')
+        assert not find_visual(w.contentItem(), "savePcve").property("enabled")
+        assert QMetaObject.invokeMethod(picker, "activated", Qt.ConnectionType.DirectConnection, Q_ARG(int, 2))
+        expected = "AC Type 2; MastHood"
         js('pcveEditDialog.setField("model", "Modelo atualizado")')
         trigger("savePcve")
         assert writes[-1] == ("station", "rev-1", {"model": "Modelo atualizado", "connectors": expected})
@@ -209,6 +268,17 @@ def checks():
         lem.changed.emit()
         QTest.qWait(100)
         assert not js("pcveEditDialog.opened")
+
+        # An unrelated edit must preserve a historical unit. Replacing the
+        # power explicitly records kVA and undoing it preserves the source.
+        legacy = dict(values["stations"][0], details={"power": "50", "power_unit": "kW"})
+        js("pcveEditDialog.begin(" + json.dumps(legacy) + ")")
+        assert js('pcveEditDialog.legacyPower && pcveEditDialog.originalValue("power") === ""')
+        js('pcveEditDialog.setField("model", "Âncora Field"); pcveEditDialog.setField("power", "60")')
+        assert js('pcveEditDialog.edits.power === "60" && pcveEditDialog.edits.power_unit === "kVA"')
+        js('pcveEditDialog.setField("power", "")')
+        assert js('Object.keys(pcveEditDialog.edits).join() === "model"')
+        js("pcveEditDialog.close()")
 
         trigger("importPcves")
         assert js("pcveImportDialog.opened")
@@ -316,7 +386,7 @@ def checks():
         assert js('page === "pcves" && !pcveDetailsDialog.visible && pcveSearch.text === "LISTA"')
         QTest.keyClick(w, Qt.Key.Key_Back)
         QTest.qWait(100)
-        assert js('page === "catalog"')
+        assert js('page === "contracts"')
         values["user"] = {}
         values["stations"] = []
         lem.changed.emit()

@@ -81,6 +81,10 @@ ScrollView {
     signal openReport(string target, string report)
     readonly property bool admin: controller.user.role === "admin"
     readonly property var orders: controller.workOrders || []
+    property bool showUnfollowed: false
+    readonly property var listedOrders: !admin ? orders : orders.filter(order =>
+        showUnfollowed ? !order.following :
+        order.following || (order.technicians || []).some(technician => technician.id === owner))
     readonly property var selected: orders.find(o => o.id === selectedId) || null
     property string selectedId: ""
     property string mode: "list"
@@ -103,7 +107,7 @@ ScrollView {
     property string searchTerm: ""
     readonly property var candidates: controller.workCandidates || []
     readonly property string owner: controller.user.id || ""
-    onOwnerChanged: { mode = "list"; selectedId = ""; plan = {}; editBase = null; planConflicts = []; targets = []; technicians = []; invalidId = ""; expanded = ""; }
+    onOwnerChanged: { mode = "list"; showUnfollowed = false; selectedId = ""; plan = {}; editBase = null; planConflicts = []; targets = []; technicians = []; invalidId = ""; expanded = ""; }
     onOrdersChanged: if (mode === "detail" && selectedId && !orders.some(o => o.id === selectedId)) {
         selectedId = "";
         mode = "list";
@@ -238,7 +242,7 @@ ScrollView {
         spacing: 10
         RowLayout {
             Layout.fillWidth: true
-            Label { Layout.fillWidth: true; font.bold: true; font.pixelSize: 20; text: page.mode === "list" ? "Ordens de trabalho" : page.mode === "edit" ? (page.plan.revision ? "Editar ordem" : "Criar ordem") : (page.selected || {}).code || "Ordem"; wrapMode: Text.Wrap }
+            Label { Layout.fillWidth: true; font.bold: true; font.pixelSize: 20; text: page.mode === "list" ? "OTs" : page.mode === "edit" ? (page.plan.revision ? "Editar ordem" : "Criar ordem") : (page.selected || {}).code || "Ordem"; wrapMode: Text.Wrap }
             OrderButton { visible: page.mode !== "list"; text: "Voltar"; enabled: !controller.savingOrder; onClicked: page.goBack() }
         }
         Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderMessage || "" }
@@ -264,9 +268,20 @@ ScrollView {
             OrderButton { text: "Atualizar"; enabled: controller.authenticated; onClicked: controller.refreshOrders() }
             OrderButton { text: "Nova ordem"; visible: page.admin; enabled: controller.authenticated && !!controller.planningDay; onClicked: { page.selectedId = ""; page.edit(null); } }
         }
-        Label { visible: page.mode === "list" && !page.orders.length; text: "Sem ordens de trabalho."; wrapMode: Text.Wrap }
+        OrderButton {
+            objectName: "toggleUnfollowedOrders"
+            visible: page.admin && page.mode === "list"
+            text: page.showUnfollowed ? "Voltar às minhas OTs" : "Ver OTs que não sigo"
+            Layout.fillWidth: true
+            onClicked: page.showUnfollowed = !page.showUnfollowed
+        }
+        Label {
+            visible: page.mode === "list" && !page.listedOrders.length
+            text: page.admin && page.showUnfollowed ? "Sem OTs por seguir." : "Sem ordens de trabalho."
+            wrapMode: Text.Wrap
+        }
         Repeater {
-            model: page.mode === "list" ? page.orders : []
+            model: page.mode === "list" ? page.listedOrders : []
             delegate: OrderButton {
                 required property var modelData
                 Layout.fillWidth: true
@@ -318,8 +333,10 @@ ScrollView {
                     onClicked: page.openRoute(false)
                 }
                 Label { Layout.fillWidth: true; visible: !!detail.order.cancelled_at; text: "Cancelamento · " + page.localTime(detail.order.cancelled_at); wrapMode: Text.Wrap }
-                RowLayout {
+                GridLayout {
                     visible: page.admin && !detail.order.cancelled_at && (!detail.order.completed || detail.order.following)
+                    Layout.fillWidth: true
+                    columns: page.availableWidth < 310 ? 1 : 2
                     OrderButton { text: "Editar ordem"; visible: !detail.order.completed; enabled: controller.authenticated; onClicked: page.edit(detail.order) }
                     OrderButton { text: detail.order.following ? "Deixar de seguir" : "Seguir"; enabled: controller.authenticated && !controller.savingOrder; onClicked: controller.followOrder(detail.order.id, !detail.order.following) }
                 }

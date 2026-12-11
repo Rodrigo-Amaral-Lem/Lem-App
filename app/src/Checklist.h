@@ -226,9 +226,8 @@ inline QJsonObject correctedDraft(QJsonObject report) {
 
 // Canonical connector names and order are shared with server/app/checklist.py.
 // Invalid counts fail visibly instead of silently dropping physical connectors.
-inline QStringList connectorNames(QJsonValue value, QString *error) {
-    QStringList result;
-    const QMap<QString, QString> aliases = {{"AC", "AC (tipo não indicado)"},
+inline const QMap<QString, QString> &connectorAliases() {
+    static const QMap<QString, QString> aliases = {{"AC", "AC (tipo não indicado)"},
                                             {"T2", "AC Type 2"},
                                             {"ACTYPE2", "AC Type 2"},
                                             {"ACTIPO2", "AC Type 2"},
@@ -245,6 +244,12 @@ inline QStringList connectorNames(QJsonValue value, QString *error) {
                                             {"CCS1", "CCS1"},
                                             {"CHADEMO", "CHAdeMO"},
                                             {"MASTHOOD", "MastHood"}};
+    return aliases;
+}
+
+inline QStringList connectorNames(QJsonValue value, QString *error) {
+    QStringList result;
+    const auto &aliases = connectorAliases();
     QJsonArray raw = value.isArray() ? value.toArray() : QJsonArray{value};
     for (const auto entry : raw) {
         if (!entry.isString() || entry.toString().trimmed().toUpper() == "N/A")

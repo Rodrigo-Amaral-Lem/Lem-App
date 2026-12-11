@@ -339,7 +339,13 @@ ApplicationWindow {
     readonly property bool chromeHidden: chromeProgress <= .001
     readonly property real chromeProgress: autoHideChrome && !chromeAtTop ? chromeReveal : 1
     readonly property var activeChargerList: page === "catalog" ? chargerList : page === "pcves" ? pcveList : null
-    readonly property var activePageScroll: page === "report" ? reportScroll : activeChargerList || adminScroll
+    readonly property var activePageScroll: {
+        if (page === "contracts") return directoryList;
+        if (page === "interventions") return jobsPage.contentItem;
+        if (page === "orders") return orderPage.contentItem;
+        if (page === "report") return reportScroll;
+        return activeChargerList || adminScroll;
+    }
     readonly property bool chromeAtTop: !activePageScroll || activePageScroll.atYBeginning || activePageScroll.contentY <= pageScrollOrigin() + 2
     property real lastPageScrollY: 0
     // One full collapse takes roughly one toolbar stack's travel. While the
@@ -1172,7 +1178,45 @@ ApplicationWindow {
         }
     }
 
-    property string page: win.reportData.id ? "report" : "catalog"
+    property var commercialContracts: []
+    property string commercialError: ""
+    readonly property string commercialSession: lem.authenticated && lem.user.role === "admin" ? lem.user.id : ""
+    onCommercialSessionChanged: {
+        commercialContracts = [];
+        commercialError = "";
+        if (commercialSession && page === "contracts") lem.loadCorrectiveContracts("");
+    }
+    Connections {
+        target: lem
+        ignoreUnknownSignals: true
+        function onCorrectiveContractsReceived(stationId, rows, error) {
+            if (stationId || !win.commercialSession) return;
+            win.commercialError = error;
+            if (!error) win.commercialContracts = rows;
+        }
+    }
+    readonly property var contractDirectory: {
+        const rows = (lem.contracts || []).map(c => ({record: c, family: "preventive"}));
+        const coverage = new Map();
+        for (const job of (lem.interventions || []))
+            if (job.kind === "corrective" && job.contract && job.contract.id)
+                coverage.set(job.contract.id, job.contract);
+        if (commercialSession)
+            for (const c of commercialContracts) coverage.set(c.id, c);
+        for (const c of coverage.values()) rows.push({record: c, family: "corrective"});
+        return rows.sort((a, b) => a.record.name.localeCompare(b.record.name));
+    }
+    readonly property bool canBrowseContracts: !!lem.user.id && (lem.user.role === "admin" || contractDirectory.length > 0)
+    readonly property string homePage: canBrowseContracts ? "contracts" : lem.user.id ? "pcves" : "catalog"
+    onHomePageChanged: Qt.callLater(ensureContractAccess)
+    readonly property bool inContractMenu: page === "catalog" || page === "contracts" || (page === "interventions" && jobsPage.origin === "contracts")
+    readonly property bool inPcveMenu: page === "pcves" || (page === "interventions" && jobsPage.origin === "pcves")
+    readonly property bool inManagement: page === "admin" || (page === "interventions" && jobsPage.origin === "admin")
+    property string page: win.reportData.id ? "report" : homePage
+    function ensureContractAccess() {
+        if (page === "catalog" && lem.user.id && !lem.contracts.length) page = homePage;
+        else if (!canBrowseContracts && inContractMenu) page = homePage;
+    }
     // Keep the catalogue model stable while editing a report. Restore by ID rather
     // than absolute pixels: adding a draft can change the height of a card.
     property var catalogRows: []
@@ -1324,7 +1368,7 @@ ApplicationWindow {
         if (origin && origin.intervention && origin.userId === lem.user.id) { page = "interventions"; return; }
         if (origin && origin.order && origin.userId === lem.user.id) { page = "orders"; return; }
         if (page !== "report" || !origin || origin.userId !== pcvePage.userId) {
-            page = "catalog";
+            page = !origin && canBrowseContracts ? "catalog" : homePage;
             return;
         }
         page = "pcves";
@@ -1367,6 +1411,8 @@ ApplicationWindow {
         }
     }
     onPageChanged: {
+        if (page === "catalog" || page === "contracts") Qt.callLater(ensureContractAccess);
+        if (page === "contracts" && commercialSession) lem.loadCorrectiveContracts("");
         if ((page === "catalog" || page === "admin") && typeof lem.leaveInterventionScope === "function")
             lem.leaveInterventionScope();
         if (contractNotesDialog) contractNotesDialog.dismiss();
@@ -1398,10 +1444,23 @@ ApplicationWindow {
         // Both roles see available instructions on creation. Keep the technician's reminder on revisits.
         if (created || lem.user.role === "tech") showReportNotes(true);
     }
-    function showInterventions(kind, station) {
+    function showStationJobs(kind, station) {
         jobsPage.list(kind);
+        jobsPage.origin = "pcves";
+        jobsPage.station = station;
         page = "interventions";
-        if (station) jobsPage.begin(station);
+    }
+    function leaveJobs() {
+        if (jobsPage.origin === "admin") {
+            page = "admin";
+        } else if (jobsPage.origin === "pcves" && jobsPage.station) {
+            const sid = jobsPage.station.id;
+            page = "pcves";
+            if (pcveRecords.some(row => row.id === sid)) {
+                pcveDetailsDialog.stationId = sid;
+                pcveDetailsDialog.open();
+            }
+        } else page = homePage;
     }
     function showReportNotes(automatic) {
         const report = lem.current;
@@ -1566,18 +1625,19 @@ ApplicationWindow {
     function navigateBack() {
         if (page === "interventions") {
             if (Qt.inputMethod.visible) Qt.inputMethod.hide();
-            else if (jobsPage.mode === "list") page = "catalog";
             else jobsPage.back();
             return;
         }
         if (page === "orders") {
             if (Qt.inputMethod.visible) Qt.inputMethod.hide();
-            else if (orderPage.mode === "list") page = "catalog";
+            else if (orderPage.mode === "list") page = homePage;
             else orderPage.goBack();
             return;
         }
         if (Qt.inputMethod.visible)
             Qt.inputMethod.hide();
+        else if (page === "pcves" || page === "catalog")
+            page = homePage;
         else
             win.leaveReport();
     }
@@ -1586,7 +1646,8 @@ ApplicationWindow {
         objectName: "reportBackShortcut"
         // Android's Back sequence must not also bind a keyboard's Backspace.
         sequences: win.androidCamera ? ["Back"] : [StandardKey.Back]
-        enabled: !win.splashActive && (win.page === "report" || win.page === "pcves" || win.page === "orders" || win.page === "interventions")
+        enabled: !win.splashActive && (win.page === "report" || (win.page !== win.homePage && (win.page === "pcves" || win.page === "catalog")) ||
+                                       win.page === "orders" || win.page === "interventions")
                  && !reviewDialog.opened && !groupDialog.opened && !detailsDialog.opened && !pcveDetailsDialog.opened
                  && !pcveEditDialog.opened && !pcveImportDialog.opened && !contractNotesDialog.visible
                  && !photoPreview.opened && !cropDialog.opened && !removePhotoDialog.opened && !deleteReportDialog.opened
@@ -1688,8 +1749,8 @@ ApplicationWindow {
             const value = details[field.key];
             if (field.key === "external_id" || value === undefined || value === null || String(value).trim() === "")
                 continue;
-            const unit = field.key === "power" && details.power_unit ? " " + details.power_unit : "";
-            rows.push({label: field.label, value: lem.connectorText(String(value)) + unit});
+            const label = field.key === "power" ? "Potência (" + (details.power_unit || "kVA") + ")" : field.label;
+            rows.push({label: label, value: lem.connectorText(String(value))});
         }
         for (const key of Object.keys(details)) {
             const value = details[key];
@@ -1699,8 +1760,8 @@ ApplicationWindow {
         return rows;
     }
     function pcveEditFields(details) {
-        return fields.filter(field => field.key !== "external_id").concat(
-            [{key: "power_unit", label: "Unidade de potência"}],
+        return fields.filter(field => field.key !== "external_id")
+            .map(field => field.key === "power" ? {key: "power", label: "Potência (kVA)"} : field).concat(
             Object.keys(details).filter(key => key.startsWith("extra.") && !obsoletePcveField(key)).map(key => ({key: key, label: key.slice(6)})));
     }
     function previewPcveSheet(sheet) {
@@ -1805,16 +1866,16 @@ ApplicationWindow {
                 }
                 UiButton {
                     implicitHeight: win.touchHeight
-                    visible: win.width > 820
+                    visible: win.width > 820 && win.canBrowseContracts
                     text: "Contratos"
-                    checked: win.page === "catalog"
+                    checked: win.inContractMenu
                     enabled: !lem.busy
-                    onClicked: win.page = "catalog"
+                    onClicked: win.page = "contracts"
                 }
                 UiButton {
                     objectName: "workOrdersButton"
-                    text: "Ordens"
-                    Accessible.name: "Ordens de trabalho"
+                    text: "OTs"
+                    Accessible.name: "OTs"
                     visible: win.width > 820 && !!lem.user.id
                     checked: win.page === "orders"
                     onClicked: win.page = "orders"
@@ -1823,29 +1884,14 @@ ApplicationWindow {
                     objectName: "pcveCatalogueButton"
                     text: "PCVEs"
                     visible: win.width > 820 && !!lem.user.id
-                    checked: win.page === "pcves"
+                    checked: win.inPcveMenu
                     enabled: !lem.busy
                     onClicked: win.page = "pcves"
-                }
-                LabelledIconButton {
-                    text: "Intervenções"
-                    symbol: "down"
-                    visible: win.width > 820 && !!lem.user.id
-                    checked: win.page === "interventions"
-                    enabled: !lem.busy
-                    onClicked: jobMenu.open()
-                    Base.Menu {
-                        id: jobMenu
-                        width: Math.min(250, win.width - 16)
-                        y: parent.height
-                        DestinationItem { current: win.page === "interventions" && jobsPage.kind === "corrective"; text: "Manutenções corretivas"; onTriggered: win.showInterventions("corrective") }
-                        DestinationItem { current: win.page === "interventions" && jobsPage.kind === "commissioning"; text: "Comissionamentos"; onTriggered: win.showInterventions("commissioning") }
-                    }
                 }
                 UiButton {
                     implicitHeight: win.touchHeight
                     text: "Gestão"
-                    checked: win.page === "admin"
+                    checked: win.inManagement
                     visible: win.width > 820 && lem.user.role === "admin"
                     enabled: !lem.busy
                     onClicked: {
@@ -1877,52 +1923,31 @@ ApplicationWindow {
                         objectName: "navigationMenu"
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                         DestinationItem {
-                            current: win.page === "catalog"
+                            current: win.inContractMenu
                             text: "Contratos"
-                            onTriggered: win.page = "catalog"
+                            visible: win.canBrowseContracts
+                            onTriggered: win.page = "contracts"
                         }
                         DestinationItem {
                             current: win.page === "orders"
-                            text: "Ordens de trabalho"
+                            text: "OTs"
                             visible: !!lem.user.id
                             onTriggered: win.page = "orders"
                         }
                         DestinationItem {
                             objectName: "pcveCatalogueMenuItem"
-                            current: win.page === "pcves"
+                            current: win.inPcveMenu
                             text: "PCVEs"
                             visible: !!lem.user.id
                             enabled: !lem.busy
                             onTriggered: win.page = "pcves"
-                        }
-                        UiLabel {
-                            visible: !!lem.user.id
-                            height: lem.user.id ? Math.ceil(font.pixelSize * 1.5) + 10 : 0
-                            leftPadding: 12
-                            topPadding: 6
-                            bottomPadding: 4
-                            color: win.brandPrimary
-                            font.bold: true
-                            text: "Intervenções"
-                        }
-                        DestinationItem {
-                            current: win.page === "interventions" && jobsPage.corrective
-                            text: "Manutenções corretivas"
-                            visible: !!lem.user.id
-                            onTriggered: win.showInterventions("corrective")
-                        }
-                        DestinationItem {
-                            current: win.page === "interventions" && !jobsPage.corrective
-                            text: "Comissionamentos"
-                            visible: !!lem.user.id
-                            onTriggered: win.showInterventions("commissioning")
                         }
                         Base.MenuSeparator {
                             visible: lem.user.role === "admin"
                             height: visible ? implicitHeight : 0
                         }
                         DestinationItem {
-                            current: win.page === "admin"
+                            current: win.inManagement
                             text: "Gestão"
                             visible: lem.user.role === "admin"
                             onTriggered: {
@@ -1989,7 +2014,7 @@ ApplicationWindow {
             }
             UiButton {
                 Layout.fillWidth: true
-                visible: win.legalNoticePending && win.page === "catalog"
+                visible: win.legalNoticePending && (win.page === "catalog" || win.page === win.homePage)
                 text: "Novos documentos legais · Consultar"
                 onClicked: win.openLegalNotice()
             }
@@ -3506,16 +3531,16 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
                     UiButton {
-                        visible: lem.authenticated && lem.user.role === "admin"
-                        text: "Nova corretiva"
+                        visible: !!lem.user.id
+                        text: "Corretivas"
                         Layout.fillWidth: true
-                        onClicked: win.showInterventions("corrective", pcveDetailsDialog.station)
+                        onClicked: win.showStationJobs("corrective", pcveDetailsDialog.station)
                     }
                     UiButton {
-                        visible: lem.authenticated
-                        text: "Novo comissionamento"
+                        visible: !!lem.user.id
+                        text: "Comissionamentos"
                         Layout.fillWidth: true
-                        onClicked: win.showInterventions("commissioning", pcveDetailsDialog.station)
+                        onClicked: win.showStationJobs("commissioning", pcveDetailsDialog.station)
                     }
                     Repeater {
                         model: pcveDetailsDialog.currentFields
@@ -3587,6 +3612,10 @@ ApplicationWindow {
         property string externalId: ""
         property string revision: ""
         property var originalDetails: ({})
+        property var originalConnectors: []
+        property var connectors: []
+        readonly property bool legacyPower: !!originalDetails.power_unit &&
+            String(originalDetails.power_unit).trim().toLowerCase() !== "kva"
         property var edits: ({})
         property bool attempted: false
         readonly property var editResult: lem.stationEditResult || ({})
@@ -3606,12 +3635,15 @@ ApplicationWindow {
             externalId = station.external_id;
             revision = station.updated;
             originalDetails = station.details || {};
+            originalConnectors = Array.from(lem.stationConnectorEntries(originalDetails.connectors || ""));
+            connectors = originalConnectors;
             edits = {};
             attempted = false;
             editPcveScroll.contentItem.contentY = 0;
             open();
         }
         function originalValue(key) {
+            if (key === "power" && legacyPower) return "";
             const value = originalDetails[key];
             return value == null ? "" : String(value);
         }
@@ -3621,7 +3653,17 @@ ApplicationWindow {
                 delete next[key];
             else
                 next[key] = value;
+            if (key === "power") {
+                if (next.power && originalDetails.power_unit !== "kVA") next.power_unit = "kVA";
+                else delete next.power_unit;
+            }
             edits = next;
+        }
+        function changeConnectors(entries) {
+            connectors = entries;
+            const restored = entries.length === originalConnectors.length &&
+                entries.every((name, i) => name === originalConnectors[i]);
+            setField("connectors", restored ? originalValue("connectors") : entries.join("; "));
         }
         onEditResultChanged: {
             if (attempted && editResult.id === stationId && editResult.state === "saved")
@@ -3665,7 +3707,7 @@ ApplicationWindow {
                             }
                             UiTextField {
                                 objectName: "pcveEdit_" + parent.modelData.key
-                                id: pcveFieldInput
+                                visible: parent.modelData.key !== "connectors"
                                 Accessible.name: parent.modelData.label
                                 text: pcveEditDialog.originalValue(parent.modelData.key)
                                 readOnly: pcveEditDialog.saving
@@ -3673,14 +3715,43 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 onTextEdited: pcveEditDialog.setField(parent.modelData.key, text)
                             }
-                            UiButton {
+                            UiLabel {
+                                visible: parent.modelData.key === "power" && pcveEditDialog.legacyPower
+                                text: "Valor anterior: " + pcveEditDialog.originalDetails.power + " " + pcveEditDialog.originalDetails.power_unit
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                            }
+                            ColumnLayout {
                                 visible: parent.modelData.key === "connectors"
-                                text: "Adicionar MastHood"
-                                enabled: !pcveEditDialog.saving
-                                onClicked: {
-                                    const current = pcveFieldInput.text.trim()
-                                    pcveFieldInput.text = current ? current + "; MastHood" : "MastHood"
-                                    pcveEditDialog.setField("connectors", pcveFieldInput.text)
+                                Layout.fillWidth: true
+                                Repeater {
+                                    model: parent.visible ? pcveEditDialog.connectors : []
+                                    RowLayout {
+                                        id: connectorRow
+                                        required property int index
+                                        required property string modelData
+                                        Layout.fillWidth: true
+                                        UiLabel { text: connectorRow.modelData; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
+                                        UiButton {
+                                            text: "Retirar"
+                                            Accessible.name: "Retirar " + connectorRow.modelData
+                                            enabled: !pcveEditDialog.saving
+                                            onClicked: pcveEditDialog.changeConnectors(pcveEditDialog.connectors.filter((_, i) => i !== connectorRow.index))
+                                        }
+                                    }
+                                }
+                                UiComboBox {
+                                    objectName: parent.visible ? "pcveConnectorPicker" : ""
+                                    Layout.fillWidth: true
+                                    model: visible ? lem.stationConnectorOptions() : []
+                                    displayText: "Adicionar tomada / ficha"
+                                    Accessible.name: displayText
+                                    currentIndex: -1
+                                    enabled: !pcveEditDialog.saving && pcveEditDialog.connectors.length < 64
+                                    onActivated: function(index) {
+                                        pcveEditDialog.changeConnectors(pcveEditDialog.connectors.concat([textAt(index)]));
+                                        currentIndex = -1;
+                                    }
                                 }
                             }
                         }
@@ -5205,6 +5276,85 @@ ApplicationWindow {
         // strips on screen even when their overlaid controls were fully hidden.
         anchors.leftMargin: win.pageInset
         anchors.rightMargin: win.pageInset
+        ListView {
+            id: directoryList
+            visible: win.page === "contracts" && win.canBrowseContracts
+            anchors.fill: parent
+            anchors.topMargin: win.pageGap
+            anchors.bottomMargin: win.pageBottomInset
+            spacing: 8
+            clip: true
+            property string family: ""
+            property string query: ""
+            header: ColumnLayout {
+                width: directoryList.width
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    UiLabel { text: "Contratos"; font.bold: true; font.pixelSize: 23; Layout.fillWidth: true }
+                    UiButton {
+                        text: "Atualizar"
+                        enabled: lem.authenticated && !win.networkActivity
+                        onClicked: {
+                            lem.refresh();
+                            if (win.commercialSession) lem.loadCorrectiveContracts("");
+                        }
+                    }
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= 480 ? 2 : 1
+                    UiComboBox {
+                        Layout.fillWidth: true
+                        Accessible.name: "Tipo de contrato"
+                        model: ["Todos os contratos", "Preventivas", "Corretivas"]
+                        onActivated: directoryList.family = ["", "preventive", "corrective"][currentIndex]
+                    }
+                    UiTextField {
+                        Layout.fillWidth: true
+                        placeholderText: "Pesquisar contrato ou cliente"
+                        onTextChanged: directoryList.query = text.trim().toLowerCase()
+                    }
+                }
+                UiLabel {
+                    visible: !!win.commercialError
+                    text: win.commercialError
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+                Item { Layout.preferredHeight: 0; Layout.fillWidth: true }
+            }
+            model: win.contractDirectory.filter(row => {
+                const text = row.record.name + " " + (row.record.company || "");
+                return (!family || row.family === family) && text.toLowerCase().includes(query);
+            })
+            delegate: UiButton {
+                required property var modelData
+                width: ListView.view.width
+                text: modelData.record.name + "\n" + (modelData.family === "corrective" ? "Corretivas" : "Preventivas")
+                enabled: !lem.busy
+                implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 16)
+                contentItem: UiLabel { text: parent.text; textFormat: Text.PlainText; wrapMode: Text.Wrap }
+                onClicked: {
+                    const contract = modelData.record;
+                    if (modelData.family === "preventive") {
+                        lem.selectContract(contract.id);
+                        if (lem.contractId() === contract.id) win.page = "catalog";
+                    } else {
+                        jobsPage.list("corrective");
+                        jobsPage.origin = "contracts";
+                        jobsPage.contractId = contract.id;
+                        jobsPage.contractTitle = contract.name;
+                        win.page = "interventions";
+                    }
+                }
+            }
+            footer: UiLabel {
+                width: directoryList.width
+                text: directoryList.count ? "" : "Sem contratos para mostrar."
+                wrapMode: Text.Wrap
+            }
+        }
         ScrollChrome {
             id: contractChrome
             objectName: "contractChrome"
@@ -5531,6 +5681,7 @@ ApplicationWindow {
         }
         Interventions {
             id: jobsPage
+            onLeavePage: win.leaveJobs()
             onManageIds: (cid, name) => membershipDialog.begin(cid, name, true)
             onDeleteJob: (id, ref) => {
                 deleteContractDialog.job = true;
@@ -5572,14 +5723,15 @@ ApplicationWindow {
                 if (visible && signedIn)
                     lem.refreshStations();
             }
-            onVisibleChanged: refreshOnEntry()
-            onSignedInChanged: refreshOnEntry()
+            onVisibleChanged: Qt.callLater(refreshOnEntry)
+            onSignedInChanged: Qt.callLater(refreshOnEntry)
             onUserIdChanged: {
                 win.stationReportOrigin = null;
                 pcveSearch.clear();
                 pcveDetailsDialog.close();
-                if (!userId && win.page === "pcves")
-                    win.page = "catalog";
+                if (win.page !== "report") win.page = win.homePage;
+                // Recheck after the account and its authorized catalogue change together.
+                Qt.callLater(win.ensureContractAccess);
             }
             ChromeBackdrop {}
             ScrollChrome {
@@ -6674,9 +6826,18 @@ ApplicationWindow {
                         objectName: "adminArea"
                         Layout.fillWidth: true
                         implicitHeight: win.touchHeight
-                        model: ["Contratos", "Importar / formato dos reports", "Contas e acessos"]
+                        model: ["Contratos de preventivas", "Importar / formato dos reports", "Contas e acessos", "Contratos de corretivas"]
                         Accessible.name: "Área de gestão"
                         onActivated: {
+                            if (currentIndex === 3) {
+                                jobsPage.list("corrective");
+                                jobsPage.origin = "admin";
+                                jobsPage.mode = "contracts";
+                                jobsPage.coverage = [];
+                                win.page = "interventions";
+                                lem.loadCorrectiveContracts("");
+                                currentIndex = 0;
+                            }
                             adminScroll.cancelFlick();
                             adminScroll.contentY = 0;
                             win.resetScrollChrome();
@@ -6687,8 +6848,46 @@ ApplicationWindow {
                         Layout.minimumWidth: 0
                         spacing: 12
                         visible: adminArea.currentIndex === 0
+                        id: preventiveForm
+                        property var original: null
+                        property bool saving: false
+                        property string notice: ""
+                        readonly property string selection: contractBox.selectedId
+                        onSelectionChanged: resetEditor()
+                        onVisibleChanged: { if (!visible) resetEditor() }
+                        function resetEditor() {
+                            if (original) {
+                                company.clear();
+                                kind.text = "TRE";
+                                year.value = new Date().getFullYear();
+                                semester.currentIndex = 0;
+                            }
+                            original = null;
+                            saving = false;
+                            notice = "";
+                        }
+                        function startEdit() {
+                            const record = lem.contracts.find(c => c.id === selection);
+                            if (!record) return;
+                            original = {company: record.company, kind: record.kind, year: record.year, semester: record.semester};
+                            company.text = record.company;
+                            kind.text = record.kind;
+                            year.value = record.year;
+                            semester.currentIndex = record.semester - 1;
+                            notice = "";
+                        }
+                        Connections {
+                            target: lem
+                            ignoreUnknownSignals: true
+                            function onContractDetailsSaved(id, ok, message) {
+                                if (!preventiveForm.saving || id !== preventiveForm.selection) return;
+                                preventiveForm.saving = false;
+                                if (ok) preventiveForm.resetEditor();
+                                preventiveForm.notice = message;
+                            }
+                        }
                         UiLabel {
-                            text: "Gestão de contratos"
+                            text: "Contratos de preventivas"
                             font.pixelSize: 23
                             font.bold: true
                         }
@@ -6697,6 +6896,11 @@ ApplicationWindow {
                             Layout.minimumWidth: 0
                             spacing: 8
                             visible: lem.authenticated && lem.user.role === "admin"
+                            UiButton {
+                                text: "Modificar contrato"
+                                enabled: !win.networkActivity && !!contractBox.selectedId && !preventiveForm.original
+                                onClicked: preventiveForm.startEdit()
+                            }
                             UiButton {
                                 objectName: "manageContractIds"
                                 text: "Gerir IDs do contrato"
@@ -6730,8 +6934,12 @@ ApplicationWindow {
                             }
                         }
                         UiLabel {
-                            text: "Empresa"
+                            text: preventiveForm.original ? "Editar " + contractBox.selectedName : "Criar contrato de preventivas"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            font.bold: true
                         }
+                        UiLabel { text: "Empresa" }
                         UiTextField {
                             id: company
                             implicitHeight: win.touchHeight
@@ -6778,11 +6986,19 @@ ApplicationWindow {
                         }
                         UiButton {
                             implicitHeight: win.touchHeight
-                            text: "Criar contrato"
+                            text: preventiveForm.original ? "Guardar alterações" : "Criar contrato"
                             primary: true
-                            enabled: !lem.busy && company.text.trim().length > 0 && kind.text.trim().length > 0
-                            onClicked: lem.createContract(company.text, year.value, semester.currentIndex + 1, kind.text)
+                            enabled: lem.authenticated && !lem.busy && !preventiveForm.saving && company.text.trim().length > 0 && kind.text.trim().length > 0
+                            onClicked: {
+                                if (preventiveForm.original) {
+                                    preventiveForm.saving = true;
+                                    lem.editContractDetails(preventiveForm.selection, false, {company: company.text, kind: kind.text,
+                                        year: year.value, semester: semester.currentIndex + 1, previous: preventiveForm.original});
+                                } else lem.createContract(company.text, year.value, semester.currentIndex + 1, kind.text);
+                            }
                         }
+                        UiButton { visible: !!preventiveForm.original; text: "Cancelar edição"; enabled: !preventiveForm.saving; onClicked: preventiveForm.resetEditor() }
+                        UiLabel { visible: !!preventiveForm.notice; text: preventiveForm.notice; Layout.fillWidth: true; wrapMode: Text.Wrap }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true

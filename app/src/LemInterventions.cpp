@@ -116,6 +116,24 @@ void Lem::loadCorrectiveContracts(QString stationId) {
     });
 }
 
+void Lem::editContractDetails(QString id, bool corrective, QVariantMap fields) {
+    if (!authenticated() || m_user["role"] != "admin" || id.isEmpty()) {
+        emit contractDetailsSaved(id, false, "É necessária uma sessão de administrador.");
+        return;
+    }
+    const auto token = m_token;
+    const QString collection = corrective ? "/api/corrective-contracts/" : "/api/contracts/";
+    request("PUT", collection + id + "/details", QJsonDocument(QJsonObject::fromVariantMap(fields)).toJson(),
+        [this, token, id](QByteArray bytes) {
+            if (token != m_token) return;
+            const bool saved = QJsonDocument::fromJson(bytes).object()["id"] == id;
+            if (saved) refresh();
+            emit contractDetailsSaved(id, saved, saved ? "Contrato guardado." : "Confirmação inválida. Tente novamente.");
+        }, "application/json", [this, token, id](int, QString error) {
+            if (token == m_token) emit contractDetailsSaved(id, false, serverMessage(error));
+        });
+}
+
 void Lem::writeIntervention(QString id, QString suffix, QVariantMap fields) {
     const auto token = m_token;
     if (!authenticated()) { emit interventionSaved(id, false, "É necessária uma ligação ao servidor."); return; }
