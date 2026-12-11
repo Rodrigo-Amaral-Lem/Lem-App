@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Versão 0.17.0 · Edição 2.33 · 10 de dezembro de 2026
+Desktop · Versão 0.18.0 · Edição 2.34 · 10 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -124,7 +124,7 @@ Se a app confirmar que a ordem foi guardada mas não conseguir mostrar o detalhe
 ### Planear e acompanhar uma rota
 
 1. Ao criar a ordem, escolha **Planear rota antes de guardar**. Numa ordem existente, abra **Planear rota**. Escolha uma Sede ou um local de repouso para a partida e outra opção do catálogo para a chegada. Pode usar o mesmo local nos dois extremos. Em **Criar local**, indique o nome, a morada e as coordenadas e acrescente uma descrição.
-2. Confirme a hora de partida e a duração de cada intervenção. Os valores iniciais são a hora de início da ordem e duas horas por ID. Quando a lista de locais não carregar, escolha **Tentar novamente**. Na agenda, consulte o tipo de intervenção e a referência, quando disponível, para distinguir visitas ao mesmo PCVE. A previsão identifica Google Maps ou TomTom quando consulta esse fornecedor. Para pontos coincidentes ou viagens inferiores a dois minutos, o tempo apresentado é zero.
+2. Confirme a hora de partida e a duração de cada intervenção. Os valores iniciais são a hora de início da ordem e duas horas por ID. Quando a lista de locais não carregar, escolha **Tentar novamente**. Na agenda, consulte o tipo de intervenção e a referência, quando disponível, para distinguir visitas ao mesmo PCVE. A TomTom estima o tempo de viagem e o atraso por trânsito entre locais distintos. A agenda identifica a TomTom quando apresenta uma previsão. Para pontos coincidentes ou viagens inferiores a dois minutos, o tempo apresentado é zero.
 3. Para visitar uma Sede ou um alojamento entre intervenções, escolha **+ Paragem**, o local e os minutos de permanência. Para terminar o dia, escolha **Dia seguinte**, o local de pernoita e a hora de saída desse local na manhã ou tarde seguinte. Pode editar, mover ou remover os dois tipos de paragem. Ao remover uma passagem de dia, as etapas prosseguem no mesmo dia.
 4. Consulte a hora prevista de chegada final. Se coincidir com o fim da ordem ou o ultrapassar, ajuste o plano ou prolongue o prazo da ordem. Confirme em **Guardar ordem com rota**. Para retirar só o plano, use **Remover rota**. Os IDs conservam a ordem e pode voltar a planear a rota.
 5. Se mudar os IDs, a sua ordem, as datas ou as horas da ordem, abra **Rever rota**. Alterar a morada ou as coordenadas de um local também pede revisão nas rotas pendentes que o usam. A app recalcula os trajetos e horários afetados. As etapas realizadas conservam o local registado nessa altura.

@@ -1,10 +1,10 @@
 # Build and release the client
 
-This guide describes the current `0.17.0` source. Run all commands from the **App repository
+This guide describes the current `0.18.0` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The stable release ships app **0.17.0** and supports clients from **0.15.3** in both auth modes, Android code **213** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.15.3 receive the upgrade explanation at login and on authenticated requests.
+The stable release ships app **0.18.0** and supports clients from **0.16.1** in both auth modes, Android code **214** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
 
@@ -30,7 +30,7 @@ Rodrigo chooses the publication date. Preparing files is local and can be rehear
    ```
 
    Attach the files exactly as named, including `SHA256SUMS.txt`. Examples for `v1.2.0-rc.2` are `LEM-1.2.0-rc.2-windows-x86_64-legacy.exe` and `LEM-1.2.0-rc.2-android-arm64-v8a-entra.apk`. Each asset must be the compiled auth variant and target ABI in its name. Linux and macOS use `linux-<arch>-<auth>.tar.gz` and `macos-<arch>-<auth>.dmg` after the version. An omitted variant will receive no link to another variant.
-4. Verify the files and hashes, the APK certificate and install-over-existing behaviour. Write user-readable release notes in the GitHub release body, including compatibility, minimum server/client versions, the Android code and any legal revision. For this change the bilingual Privacy Notice dated **2026-12-03** describes automatic GitHub checks and user-initiated downloads. Both legal PDFs remain available offline.
+4. Verify the files and hashes, the APK certificate and install-over-existing behaviour. Write user-readable release notes in the GitHub release body, including compatibility, minimum server/client versions, the Android code and any legal revision. The bilingual Terms of Use and Privacy Notice dated **2026-12-09** describe TomTom travel estimates and optional Google Maps navigation. Their status is “For approval”. Both legal PDFs remain available offline.
 5. When ready, Rodrigo creates the signed commits and tag `v<full-version>` on the verified revision and pushes them. In **GitHub → Releases → Draft a new release**, choose the existing tag, add the notes and verified assets, and select **Set as a pre-release** for development builds. On a stable version leave the box clear. Review the draft, then use **Publish release** when distribution should start. A tag or commit alone triggers no publication. Treat published tags and assets as immutable.
 6. Verify anonymous access to the release list and downloads for the chosen platforms. The app scans all release pages by semantic precedence, checks at launch and every six hours while running, and ignores drafts. **Releases** is the default channel. In **Conta e ligação**, tapping **Usar servidor Lem** ten times reveals **Incluir pré-releases**. Select **Procurar atualizações** in the same menu to check the selected channel at any time. **Lembretes semanais de atualização** controls repeats. New versions still receive a first notice. **Ver atualização** reopens the current notice. The server independently enforces its compatibility window at login and on authenticated requests.
 
@@ -285,7 +285,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, base version name `0.17.0` and version code **213**.
+currently declares package ID `pt.lem.app`, base version name `0.18.0` and version code **214**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

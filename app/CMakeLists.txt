@@ -2,7 +2,7 @@
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 cmake_minimum_required(VERSION 3.25)
-project(Lem VERSION 0.17.0 LANGUAGES CXX)
+project(Lem VERSION 0.18.0 LANGUAGES CXX)
 set(LEM_PRERELEASE "" CACHE STRING "SemVer prerelease identifiers, for example rc.2")
 set(LEM_VERSION_NAME "${PROJECT_VERSION}")
 if(LEM_PRERELEASE)
@@ -11,7 +11,7 @@ if(LEM_PRERELEASE)
  endif()
  string(APPEND LEM_VERSION_NAME "-${LEM_PRERELEASE}")
 endif()
-set(LEM_VERSION_CODE 213 CACHE STRING "Increasing Android release code, including previews")
+set(LEM_VERSION_CODE 214 CACHE STRING "Increasing Android release code, including previews")
 if(NOT LEM_VERSION_CODE MATCHES "^[1-9][0-9]*$" OR LEM_VERSION_CODE GREATER 2100000000)
  message(FATAL_ERROR "Invalid Android version code")
 endif()

@@ -118,26 +118,6 @@ ColumnLayout {
         }
         return ({start:"Partida",end:"Chegada",visit:"Visita",night:"Passagem de dia"})[s.kind] + " · " + placeName(s)
     }
-    function forecastProvider() {
-        if (forecast.traffic_provider !== undefined) return forecast.traffic_provider
-        // Earlier servers omitted the provider for Google. A pending leg
-        // between different coordinates used Google even if it rounded to zero.
-        const rows = forecast.rows || []
-        const coordinate = value => Number(String(value).replace(",", "."))
-        for (let i = 1; i < rows.length; i++) {
-            const leg = rows[i]
-            if (leg.seconds > 0) return "google"
-            if (leg.actual && (leg.actual.arrived || leg.actual.departed)) continue
-            const from = rows[i - 1].point
-            const to = leg.point
-            if (!from || !to || (from.id && from.id === to.id && from.revision === to.revision)) continue
-            const lat = coordinate(from.latitude), lon = coordinate(from.longitude)
-            const nextLat = coordinate(to.latitude), nextLon = coordinate(to.longitude)
-            if ([lat, lon, nextLat, nextLon].every(Number.isFinite) && (lat !== nextLat || lon !== nextLon))
-                return "google"
-        }
-        return ""
-    }
     function duration(seconds) {
         const minutes = Math.ceil(seconds / 60)
         if (minutes < 60) return minutes + " min"
@@ -472,9 +452,8 @@ ColumnLayout {
     }
     Caption {
         visible: !!planner.forecast.rows && !planner.view.closed && !!text
-        readonly property string provider: planner.forecastProvider()
-        text: provider === "tomtom" ? "Previsão com trânsito · " + planner.forecast.attribution
-              : provider === "google" ? "Google Maps" : ""
+        text: planner.forecast.traffic_provider === "tomtom" && planner.forecast.attribution
+              ? "Previsão com trânsito · " + planner.forecast.attribution : ""
         font.bold: true
     }
     Action {

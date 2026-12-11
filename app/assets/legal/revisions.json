@@ -1,5 +1,11 @@
 [
   {
+    "version": "2026-12-09",
+    "summary": "A TomTom fornece as estimativas do tempo de viagem de cada troço da rota. O Google Maps é usado quando escolhe a navegação externa. Termos de Utilização e Aviso de Privacidade revistos em português e inglês. Para aprovação.",
+    "terms": "fbe0552ba5f06bf02bc4f8bf0a29a946fc2a9ff8d4baeb6dbb07823d9884cecb",
+    "privacy": "ab61e18f9e001dad88a532d1efb73588d565e0c37b46d1bd46aca9dacb300bbc"
+  },
+  {
     "version": "2026-12-04",
     "summary": "Termos e Aviso de Privacidade revistos em português e inglês para o ensaio de previsões de trânsito da TomTom em Dev. Para aprovação.",
     "terms": "c39ca6875d7b6706b953fde75c2ed42c7ae68195a5d1b9876db5779984ae0037",
