@@ -83,10 +83,20 @@ int main(int argc, char **argv) {
     QTemporaryDir temp;
     // Screenshot/demo validation must never read or overwrite the user's drafts.
     const bool screenshot = app.arguments().contains("--screenshot");
+    QString customDirectory;
+#ifndef Q_OS_ANDROID
+    const auto defaultDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QString directoryError;
+    customDirectory = AppStorage::customDirectory(app.arguments(), defaultDirectory, directoryError);
+    if (!directoryError.isEmpty()) {
+        qCritical().noquote() << directoryError;
+        return 2;
+    }
+#endif
 #ifdef Q_OS_WIN
     std::optional<WindowsInstance> instance;
     if (!smoke && !screenshot) {
-        instance.emplace();
+        instance.emplace(WindowsInstance::eventName(customDirectory).c_str());
         if (!instance->event) {
             qCritical() << "Não foi possível verificar a instância de Lem em execução.";
             return 1;
@@ -96,14 +106,25 @@ int main(int argc, char **argv) {
 #endif
 #ifndef Q_OS_ANDROID
     // Own the profile before storage discovery or migration can write a journal.
-    const auto profile = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    const auto profileLock = smoke || screenshot ? nullptr : AppStorage::lockWriter(profile);
-    if (!smoke && !screenshot && !profileLock) {
-        qWarning() << "Outro processo está a utilizar o perfil de Lem.";
-        return 1;
+    const auto profile = customDirectory.isEmpty() ? defaultDirectory : customDirectory;
+    std::unique_ptr<QLockFile> profileLock;
+    if (!smoke && !screenshot) {
+        profileLock = AppStorage::lockWriter(profile, !customDirectory.isEmpty());
+        if (!profileLock) {
+            qWarning().noquote() << "Não foi possível bloquear a pasta de dados:" << profile;
+            return 1;
+        }
+        if (!customDirectory.isEmpty() && !AppStorage::configureProfileSettings(customDirectory)) {
+            qCritical().noquote() << "Não foi possível criar a pasta de definições:" << profile;
+            return 1;
+        }
     }
 #endif
-    const auto storage = smoke || screenshot ? temp.path() : AppStorage::prepare();
+    QString storage = customDirectory;
+    if (smoke || screenshot)
+        storage = temp.path();
+    else if (storage.isEmpty())
+        storage = AppStorage::prepare();
     Lem lem(storage);
 #ifdef Q_OS_ANDROID
     if (lem.entraAuth())

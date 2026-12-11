@@ -4,6 +4,7 @@
 #include "Lem.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QSystemTrayIcon>
@@ -15,7 +16,15 @@
 // window. Acquire it before opening the cache, even during simultaneous starts.
 class WindowsInstance {
 public:
-    explicit WindowsInstance(const wchar_t *name = L"Local\\pt.lem.app.open-window") {
+    static std::wstring eventName(const QString &customDirectory) {
+        QString name = QStringLiteral("Local\\pt.lem.app.open-window");
+        if (!customDirectory.isEmpty()) {
+            const auto key = customDirectory.toCaseFolded().toUtf8();
+            name += '-' + QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex());
+        }
+        return name.toStdWString();
+    }
+    explicit WindowsInstance(const wchar_t *name) {
         event = CreateEventW(nullptr, FALSE, FALSE, name);
         existing = event && GetLastError() == ERROR_ALREADY_EXISTS;
         if (existing) SetEvent(event);

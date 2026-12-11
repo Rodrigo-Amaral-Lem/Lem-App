@@ -147,6 +147,60 @@ int main(int argc, char **argv) {
     CHECK(QFile::exists(formerRoot + "/last-user.json"));
     CHECK(QSettings().value("server").toString() == "https://custom.example.test");
 #endif
+    // Explicit profiles isolate the controller's settings and the QML legal notices.
+    QTemporaryDir desktop;
+    const auto normal = desktop.filePath("Lem");
+    const auto chosen = desktop.filePath(QStringLiteral("Revisão Âncora - Field"));
+    QString error;
+    auto selectDirectory = [&](const QStringList &options) {
+        error.clear();
+        return AppStorage::customDirectory(QStringList{"Lem"} + options, normal, error);
+    };
+    CHECK(selectDirectory({}).isEmpty() && error.isEmpty());
+    CHECK(selectDirectory({"--data-dir", normal}).isEmpty() && error.isEmpty());
+    const auto selected = selectDirectory({"--data-dir", chosen});
+    CHECK(!selected.isEmpty() && selected == QFileInfo(chosen).canonicalFilePath());
+    CHECK(selectDirectory({"--data-dir=" + chosen + "/."}) == QFileInfo(chosen).canonicalFilePath());
+#ifdef Q_OS_WIN
+    // A junction can be created by an ordinary user and must restore the same window.
+    const auto alias = desktop.filePath("Alias");
+    QProcess junction;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("LEM_TEST_ALIAS", alias);
+    env.insert("LEM_TEST_TARGET", chosen);
+    junction.setProcessEnvironment(env);
+    junction.start("powershell.exe", {"-NoProfile", "-NonInteractive", "-Command",
+        "New-Item -ItemType Junction -Path $env:LEM_TEST_ALIAS -Target $env:LEM_TEST_TARGET -ErrorAction Stop"});
+    CHECK(junction.waitForFinished() && junction.exitCode() == 0);
+    CHECK(selectDirectory({"--data-dir", alias}) == selected);
+#endif
+    CHECK(selectDirectory({"--data-dir"}).isEmpty() && !error.isEmpty());
+    CHECK(selectDirectory({"--data-dir="}).isEmpty() && !error.isEmpty());
+    CHECK(selectDirectory({"--data-dir", "--demo"}).isEmpty() && !error.isEmpty());
+    CHECK(selectDirectory({"--data-dir", chosen, "--data-dir", normal}).isEmpty() && !error.isEmpty());
+    CHECK(selectDirectory({"--smoke-test", "--data-dir", chosen}).isEmpty() && !error.isEmpty());
+    const auto regularFile = desktop.filePath("file.txt");
+    write(regularFile, "preserve");
+    CHECK(selectDirectory({"--data-dir", regularFile}).isEmpty() && !error.isEmpty());
+
+    QCoreApplication::setOrganizationName("Lem");
+    QCoreApplication::setApplicationName("Lem");
+    CHECK(AppStorage::configureProfileSettings(chosen));
+    const QString setting = QStringLiteral("Ligação São João / Field");
+    {
+        QSettings settings;
+        CHECK(settings.fileName().startsWith(chosen + '/'));
+        settings.setValue("LegalDocumentNotices/seen", setting);
+        settings.sync();
+        CHECK(settings.status() == QSettings::NoError);
+    }
+    write(chosen + "/last-user.json", "{}");
+    CHECK(AppStorage::resolve(normal) == normal && !AppStorage::hasData(normal));
+    const auto separate = desktop.filePath("Second");
+    CHECK(AppStorage::configureProfileSettings(separate));
+    CHECK(!QSettings().contains("LegalDocumentNotices/seen"));
+    CHECK(AppStorage::configureProfileSettings(chosen));
+    CHECK(QSettings().value("LegalDocumentNotices/seen").toString() == setting);
     qInfo() << "Storage migration passed";
     return 0;
 }

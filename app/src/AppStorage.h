@@ -21,12 +21,104 @@
 #include <memory>
 #include <QSettings>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include <QScopeGuard>
+#include <QtCore/qt_windows.h>
+#endif
 
 namespace AppStorage {
-// Hold a sibling lock before discovery. Copying an old profile must never
-// replace the lock protecting its destination.
-inline std::unique_ptr<QLockFile> lockWriter(const QString &profile) {
-    auto lock = std::make_unique<QLockFile>(profile + ".writer.lock");
+// An explicit desktop profile uses its own settings for both C++ and QML.
+inline const QString profileSettingsDirectory = QStringLiteral(".lem-settings");
+
+inline QString canonicalDirectory(const QString &path) {
+#ifdef Q_OS_WIN
+    // Qt's canonicalFilePath can retain a directory junction. Ask the filesystem
+    // for the opened directory's final path so both spellings activate one window.
+    const auto native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdWString();
+    const auto handle = CreateFileW(native.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    const auto closeHandle = qScopeGuard([handle] { CloseHandle(handle); });
+    const DWORD size = GetFinalPathNameByHandleW(handle, nullptr, 0, FILE_NAME_NORMALIZED);
+    if (!size)
+        return {};
+    std::wstring buffer(size, L'\0');
+    const DWORD length = GetFinalPathNameByHandleW(handle, buffer.data(), size, FILE_NAME_NORMALIZED);
+    if (!length || length >= size)
+        return {};
+    auto finalPath = QDir::fromNativeSeparators(QString::fromWCharArray(buffer.data(), length));
+    if (finalPath.startsWith("//?/UNC/", Qt::CaseInsensitive))
+        return "//" + finalPath.mid(8);
+    if (finalPath.startsWith("//?/"))
+        return finalPath.mid(4);
+    return finalPath;
+#else
+    return QFileInfo(path).canonicalFilePath();
+#endif
+}
+
+// An empty result selects the usual profile unless error describes a rejected option.
+inline QString customDirectory(const QStringList &arguments, const QString &defaultDirectory,
+                               QString &error) {
+    const QString option = QStringLiteral("--data-dir");
+    QString requested;
+    for (qsizetype i = 1; i < arguments.size(); ++i) {
+        const auto &arg = arguments.at(i);
+        if (arg == "--")
+            break;
+        if (arg != option && !arg.startsWith(option + '='))
+            continue;
+        if (!requested.isEmpty()) {
+            error = QStringLiteral("Indique --data-dir apenas uma vez.");
+            return {};
+        }
+        if (arg == option) {
+            if (i + 1 < arguments.size() && !arguments.at(i + 1).startsWith('-'))
+                requested = arguments.at(++i);
+        } else {
+            requested = arg.mid(option.size() + 1);
+        }
+        if (requested.trimmed().isEmpty()) {
+            error = QStringLiteral("Indique uma pasta após --data-dir.");
+            return {};
+        }
+    }
+    if (requested.isEmpty())
+        return {};
+    if (arguments.contains("--smoke-test") || arguments.contains("--screenshot")) {
+        error = QStringLiteral("--smoke-test e --screenshot já utilizam uma pasta temporária.");
+        return {};
+    }
+    if (!QDir().mkpath(requested)) {
+        error = QStringLiteral("Não foi possível abrir ou criar a pasta de dados: %1").arg(requested);
+        return {};
+    }
+    const auto canonical = canonicalDirectory(requested);
+    if (canonical.isEmpty()) {
+        error = QStringLiteral("Não foi possível identificar a pasta de dados: %1").arg(requested);
+        return {};
+    }
+    // The usual path and its aliases must still share the legacy settings and writer.
+    const auto normal = canonicalDirectory(defaultDirectory);
+    return !normal.isEmpty() && QFileInfo(canonical) == QFileInfo(normal) ? QString{} : canonical;
+}
+
+inline bool configureProfileSettings(const QString &root) {
+    const auto settings = root + '/' + profileSettingsDirectory;
+    if (!QDir().mkpath(settings))
+        return false;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings);
+    QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, settings + "/system");
+    return true;
+}
+
+// Legacy migration copies into the default profile, so its lock must stay outside.
+// Explicit profiles skip migration and only need write access inside their directory.
+inline std::unique_ptr<QLockFile> lockWriter(const QString &profile, bool custom = false) {
+    const auto path = custom ? profile + "/.lem-writer.lock" : profile + ".writer.lock";
+    auto lock = std::make_unique<QLockFile>(path);
     lock->setStaleLockTime(0);
     if (!QDir().mkpath(profile) || !lock->tryLock(0)) return {};
     return lock;
@@ -141,6 +233,7 @@ inline QString resolve(const QString &destination, const QString &legacySource =
         QStringList candidates;
         for (const auto &entry : parent.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
             if (!entry.isSymLink() &&
+                !QFileInfo(entry.filePath() + '/' + profileSettingsDirectory).isDir() &&
                 entry.absoluteFilePath() != QFileInfo(destination).absoluteFilePath() &&
                 hasData(entry.absoluteFilePath()))
                 candidates << entry.absoluteFilePath();

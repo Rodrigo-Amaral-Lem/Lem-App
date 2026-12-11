@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Versão 0.18.0 · Edição 2.34 · 10 de dezembro de 2026
+Desktop · Versão 0.18.0 · Edição 2.35 · 11 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -49,6 +49,12 @@ Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e
 Ao reabrir a app, o servidor confirma a sessão. Sem rede, pode trabalhar com os dados locais. A sessão dura até oito horas em Entra e até 365 dias em legacy, salvo revogação. Num computador partilhado, escolha **Terminar sessão** quando acabar. Se a operação falhar, a conta continua aberta. Siga a mensagem junto ao botão e volte a tentar antes de entregar o computador.
 
 Na edição Entra, o administrador abre **Gestão → Contas e acessos**, introduz o email e escolhe **Criar técnico**. O acesso aos contratos é atribuído separadamente.
+
+### Abrir um perfil de teste no Windows
+
+Numa compilação que inclua a opção **--data-dir**, abra o PowerShell na pasta do executável e execute **.\Lem.exe --data-dir "D:\LEM Testes\Revisão"**. Escolha uma pasta local onde possa escrever, fora da pasta de dados habitual. A versão publicada com a etiqueta v0.18.0 é anterior a esta opção.
+
+Uma pasta nova começa com sessão terminada e sem reports. Repita o comando para reabrir os dados e as definições desse perfil. Pode manter o perfil habitual aberto ao mesmo tempo. A entrada com Microsoft usa o navegador do sistema.
 
 ### Consultar documentos e atualizações
 

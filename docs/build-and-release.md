@@ -99,6 +99,13 @@ The default output is **`build/windows-static/portable/Lem.exe`**, relative to t
 regardless of the terminal's current directory. All generated Qt libraries, Qt/app compilation
 files, logs and reports are inside `build/windows-static`. Installed Qt directories are read-only.
 
+To open a separate desktop profile, run the executable built from this source, for example
+`.\Lem.exe --data-dir "D:\LEM Test\Field"` in PowerShell. A relative path is resolved from the
+launcher's working directory. The folder holds the local reports, evidence, session data and
+preferences for this profile. Choose a writable local folder outside the usual LEM data tree.
+On Windows, launching the same profile again restores its window. Launching with no option
+opens the usual profile. The published v0.18.0 executable predates this option.
+
 The helper first reuses its local static Qt installation, then looks for an existing static x64
 Qt 6.12+ installation. If none is suitable, it uses the installed Qt Sources component and builds
 static Qt under the app build directory. The usual shared installer kit cannot be linked into a
