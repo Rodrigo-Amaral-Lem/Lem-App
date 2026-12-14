@@ -207,6 +207,9 @@ struct LemReviewTest {
     }
 
     static bool run(Lem &c, const QString &root) {
+        const auto options = c.stationConnectorOptions();
+        CHECK(!options.contains("CCS") && options.contains("CCS1") && options.contains("CCS2"));
+        CHECK(c.stationConnectorEntries("CCS; CCS1; CCS2") == QStringList({"CCS2", "CCS1", "CCS2"}));
         c.demo();
         const auto legacyReportId = c.m_current["id"].toString();
         auto primary=c.m_chargers[0].toObject(); primary["station_id"]="physical-station";

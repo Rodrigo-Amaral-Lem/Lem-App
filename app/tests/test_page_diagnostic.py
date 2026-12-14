@@ -16,7 +16,8 @@ def checks():
         w.setHeight(844)
         w.setProperty("androidCamera", True)
         w.setProperty("autoHideChrome", True)
-        js('page="report";selectSection(5)')
+        section = next(i for i, group in enumerate(values["sections"]) if group["id"] == "CARG")
+        js(f'page="report";selectSection({section})')
         QTest.qWait(200)
         js("reportScroll.contentY=reportScroll.contentHeight-reportScroll.height;chromeReveal=0")
         QTest.qWait(250)
@@ -27,7 +28,8 @@ def checks():
         data = json.loads(js("capturedPageDiagnostic"))
         assert data["interfaceRevision"] == "bounds032-safearea1"
         assert data["page"] == "report" and data["chrome"]["progress"] < 0.001
-        assert data["lastCard"]["objectName"] == "checkpoint_CARG.06"
+        last_question = values["sections"][section]["items"][-1]["id"]
+        assert data["lastCard"]["objectName"] == "checkpoint_" + last_question, data["lastCard"]
         assert abs(data["lastCard"]["mappedContentEnd"] - data["scroll"]["contentHeight"]) < 1
         assert abs(js("reportScroll.contentY") - before) < 1
         assert values["current"]["payload"]["answers"] == original_answers

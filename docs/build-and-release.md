@@ -1,10 +1,10 @@
 # Build and release the client
 
-This guide describes the current `0.18.0` source. Run all commands from the **App repository
+This guide describes the current `0.18.1` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The stable release ships app **0.18.0** and supports clients from **0.16.1** in both auth modes, Android code **214** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
+The release candidate uses app **0.18.1** and supports clients from **0.16.1** in both auth modes, Android code **218** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
 
@@ -292,7 +292,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, base version name `0.18.0` and version code **214**.
+currently declares package ID `pt.lem.app`, base version name `0.18.1` and version code **218**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

@@ -23,6 +23,8 @@ class DownloadHandler(QObject):
 
 class DemoUpdates(QObject):
     changed = Signal()
+    supported = Property(bool, lambda self: True, constant=True)
+    checking = Property(bool, lambda self: False, constant=True)
     notice = Property("QVariantMap", lambda self: self.value, notify=changed)
     includePre = Property(bool, lambda self: False, constant=True)
     weekly = Property(bool, lambda self: True, constant=True)

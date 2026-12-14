@@ -11,6 +11,14 @@ assigned contracts and can open cached work offline. The charger list combines s
 summaries with local report state, so a locally created or changed report remains visible before
 upload.
 
+Open **Contratos**, search for a contract or client and choose the contract family.
+Use the funnel beside the charger search to select all IDs, closed reports, no reports,
+drafts or any report. Counts are distinct IDs before the text search. An ID with a draft
+and a closed report qualifies for both. Clearing text preserves the filter. **Gerir IDs do
+contrato** has a separate filter. Under **Gestão → Contratos de preventivas**, administrators
+can use **Modificar contrato** to change the fields that generate the name while retaining
+the contract identity, memberships and history.
+
 Open **PCVEs** in the toolbar or compact menu to search by ID or field values.
 Each PCVE appears once.
 Technicians see the IDs from all their active assigned contracts. Administrators can also see IDs
@@ -20,8 +28,13 @@ Importing a contract workbook creates or updates the central station and links t
 contract. Every linked contract uses the same station details. On desktop, administrators can use
 **Importar Excel** from **PCVEs** to create or update station records independently. Open a
 station and choose **Editar ficha** to change its current fields. The PCVE ID is permanent.
+Enter power in kVA and select each physical connector from **Adicionar tomada / ficha**.
+Choose CCS1 or CCS2 explicitly. Existing CCS entries are treated as CCS2.
+Open the station's **Corretivas** or **Comissionamentos** for individual visits.
+Technicians can create their own out-of-contract corrective visits. Administrators manage
+corrective contracts under **Gestão → Contratos de corretivas**.
 **Relatórios associados** lists the reports you can read through direct contract assignments or work-order visits. Back returns to the same PCVE and scroll position. Offline, it shows reports saved on this device.
-Select a contract and open **Gestão → Contratos → Gerir IDs do contrato**. Use **Adicionar ou atualizar por Excel** to add memberships and update the central PCVE records shared by every linked contract. On desktop, **Editar** opens the same central record. **Retirar** starts the 14-day recovery period for that ID and its reports. Open **Recuperar IDs retirados → Recuperar**, or reimport the ID before the deadline. A later reimport starts work on the ID with its expired reports removed.
+Select a contract and open **Gestão → Contratos de preventivas → Gerir IDs do contrato**. Use **Adicionar ou atualizar por Excel** to add memberships and update the central PCVE records shared by every linked contract. On desktop, **Editar** opens the same central record. **Retirar** starts the 14-day recovery period for that ID and its reports. Open **Recuperar IDs retirados → Recuperar**, or reimport the ID before the deadline. A later reimport starts work on the ID with its expired reports removed.
 A closed report on the contract equipment card shows its local closing day, month and hour. For example, `30_03_16` means 30 March at 16:00–16:59.
 Use the postal address and coordinates for navigation. The site-name field is omitted.
 
@@ -42,7 +55,11 @@ navigation on the contract card, then **Editar notas** and **Guardar**.
 
 If saving succeeds but the order detail fails to load, choose **Atualizar detalhe** to read the saved order again. If the route planner cannot load the place list, **Tentar novamente** retries that list. The agenda shows the intervention type and its reference or contract when available, so two visits to one PCVE can be distinguished. The forecast credits the provider used for the journey estimates.
 
-In **Ordens**, administrators can choose **Planear rota antes de guardar** or add a plan to an existing order. Choose office or rest locations at both ends. Each pending ID starts with a 120-minute allowance. Change the start or end location, departure time or intervention duration as needed. Add a timed visit with **+ Paragem**, or use **Dia seguinte** to choose an overnight location and the following day's departure time. Move or remove either stop while keeping the ID sequence. The forecast must finish strictly before the order deadline.
+**OTs** shows assigned orders for technicians and assigned or followed orders for administrators.
+An administrator can choose **Ver OTs que não sigo**, open an order and choose **Seguir**.
+**Voltar às minhas OTs** returns to the usual list.
+
+In **OTs**, administrators can choose **Planear rota antes de guardar** or add a plan to an existing order. Choose office or rest locations at both ends. Each pending ID starts with a 120-minute allowance. Change the start or end location, departure time or intervention duration as needed. Add a timed visit with **+ Paragem**, or use **Dia seguinte** to choose an overnight location and the following day's departure time. Move or remove either stop while keeping the ID sequence. The forecast must finish strictly before the order deadline.
 
 Open **Rever rota** after edits to ID membership, ordering, order bounds or the address or coordinates of a location used by pending work. The server refreshes travel estimates for the projected departures. Removing the plan preserves the order and its IDs. With a connection, assigned technicians record departures and arrivals at office or rest locations, including the final arrival after the last intervention. Administrators can correct, annul or reinstate an event with a reason. The history retains the original event, actor and dated corrections.
 
@@ -81,6 +98,10 @@ another device changes the report; resolve the reported conflict before continui
 On Android choose **Tirar fotografia** on the relevant item. Open **Outros anexos** on that item for a gallery photo, a video recording or a gallery video. On desktop choose **Adicionar fotografia**, or open **Outros anexos** for **Adicionar vídeo**. **Adicionar observação** opens the optional note. File selectors accept multiple files;
 admission proceeds sequentially and reports how many were accepted/refused. Invalid files do not
 prevent the remaining selection from being processed. Original gallery files are not deleted.
+
+Open the thumbnail or magnifier and spread two fingers to inspect detail. Releasing
+the gesture restores the full photograph. On desktop use the wheel to zoom, drag with the
+left button to pan and move the pointer outside the preview to reset. This does not edit the file.
 
 A downloaded photograph has enlarge, delete and **Editar fotografia** controls. The editor offers
 clockwise 90° rotation and an optional **Recortar** icon button, initially off. Rotating carries the

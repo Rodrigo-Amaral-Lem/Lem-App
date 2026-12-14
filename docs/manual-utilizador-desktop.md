@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Versão 0.18.0 · Edição 2.35 · 11 de dezembro de 2026
+Desktop · Versão 0.18.1 · Edição 2.36 · 14 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -93,17 +93,27 @@ Anexe fotografias, vídeos e a imagem da assinatura a partir do computador. Alar
 
 ## 03 Escolher o contrato e o carregador
 
-1. No seletor superior, escolha o **contrato** da intervenção. A lista apresenta os carregadores desse contrato.
+1. Em **Contratos**, abra o seletor e use **Pesquisar contrato ou cliente**. Pode limitar a lista a **Preventivas** ou **Corretivas**. Escolha o contrato e, se tiver rede, use **Atualizar**.
 
-2. Utilize **Pesquisar carregadores…** para procurar por ID, número de série, morada, modelo ou CPE. À direita da pesquisa, clique no botão para alternar entre **Todos os IDs** (lista), **IDs com reports** (documento com visto) e **IDs sem reports** (documento com traço). O filtro conta rascunhos e relatórios fechados do contrato selecionado. Limpar a pesquisa mantém o filtro.
+2. Procure o carregador pelo ID, número de série, morada, modelo ou CPE. O funil junto à pesquisa permite escolher **Todos os IDs**, **IDs com reports fechados**, **IDs sem reports**, **IDs com rascunho** ou **IDs com reports**. Limpar a pesquisa mantém o filtro.
 
 3. Confirme os dados do cartão. Quando disponível, o botão com a seta de navegação abre a localização numa aplicação externa.
 
 4. Escolha **Nova intervenção** para criar um relatório. Para continuar trabalho já iniciado, abra o botão **Rascunho** correspondente. Um relatório **Fechado** permite consultar a intervenção concluída.
 
+O número de cada opção conta os IDs do contrato antes da pesquisa. Um ID com dois rascunhos conta uma vez em **IDs com rascunho**. Se também tiver um relatório fechado, aparece nas duas categorias e conta uma vez em **IDs com reports**.
+
+### Alterar um contrato de preventivas (administrador)
+
+Em **Gestão → Contratos de preventivas**, selecione o contrato e escolha **Modificar contrato**. Corrija a empresa, o ano, o semestre ou o tipo e escolha **Guardar alterações**. A app apresenta o nome formado a partir desses campos. Os IDs e o histórico continuam associados ao mesmo contrato. Se outro administrador já o tiver alterado, atualize os dados e reveja os campos antes de voltar a guardar.
+
+Em **Gerir IDs do contrato**, pesquise um ID ou abra o funil. O filtro desta janela é independente do filtro de **Contratos**. Para importar a folha, escolha **Adicionar ou atualizar por Excel** ou **Importar Excel…** na vista compacta.
+
 ### Consultar IDs de PCVEs
 
-O histórico do PCVE inclui os relatórios que pode consultar através das suas ordens de trabalho. Em **PCVEs**, abra um dos **Relatórios associados**. A seta de regresso volta ao mesmo ponto da ficha. O ID é permanente. Em **Gestão → Contratos → Gerir IDs do contrato**, o administrador pode **Adicionar ou atualizar por Excel**. Os contratos partilham a ficha técnica do PCVE. **Editar** abre a ficha central. **Retirar** mantém a ficha central do PCVE. O ID e os relatórios desse contrato podem ser recuperados durante 14 dias. No cartão, **Fechado 30_03_16** indica 30 de março entre as 16h00 e as 16h59, seguido do nome do relatório.
+O histórico do PCVE inclui os relatórios que pode consultar através das suas ordens de trabalho. Em **PCVEs**, abra um dos **Relatórios associados**. A seta de regresso volta ao mesmo ponto da ficha. O ID é permanente. Os contratos partilham a ficha técnica do PCVE. **Retirar** mantém a ficha central do PCVE. O ID e os relatórios desse contrato podem ser recuperados durante 14 dias. No cartão, **Fechado 30_03_16** indica 30 de março entre as 16h00 e as 16h59, seguido do nome do relatório.
+
+Na ficha do PCVE, o administrador escolhe **Editar ficha**. Introduza a **Potência (kVA)**. Em **Adicionar tomada / ficha**, selecione uma opção por cada conector físico. Escolha **CCS1** ou **CCS2** conforme a ficha. Um registo antigo com a indicação **CCS** corresponde a **CCS2**.
 
 ### Evitar registos duplicados
 
@@ -115,7 +125,9 @@ O cartão **Concluído** indica que esse PCVE tem uma intervenção fechada no c
 
 ### Ordens de trabalho
 
-Em **Ordens** (no menu de navegação, **Ordens de trabalho**), escolha uma ordem para consultar os técnicos, as datas e as intervenções. Em cada visita, expanda **Informação do ID** para consultar a ficha e as notas do contrato. **Operador** identifica quem opera o PCVE e **Cliente** identifica o cliente do trabalho. Podem ser entidades diferentes.
+Em **OTs**, o técnico vê as ordens que lhe foram atribuídas. O administrador vê as suas ordens e as que segue. Para acompanhar outra ordem, escolha **Ver OTs que não sigo**, abra a ordem e escolha **Seguir**. Use **Voltar às minhas OTs** para regressar à lista habitual.
+
+Escolha uma ordem para consultar os técnicos, as datas e as intervenções. Em cada visita, expanda **Informação do ID** para consultar a ficha e as notas do contrato. **Operador** identifica quem opera o PCVE e **Cliente** identifica o cliente do trabalho. Podem ser entidades diferentes.
 
 O administrador escolhe **Nova ordem**, indica o início e o prazo, seleciona técnicos e acrescenta os IDs por fazer. As setas junto de **Retirar** movem a visita uma posição para cima ou para baixo. Em **Editar ordem** pode ajustar o prazo, a equipa e as intervenções por fazer. Se a ordem mudar durante a edição, escolha **Rever alterações**. A app conserva os seus ajustes e recebe os campos que só mudaram no servidor. Nos campos alterados dos dois lados, escolha **Usar valor do servidor** ou **Manter o meu valor** antes de guardar. Depois do início, a data inicial fica fixa. Um ID com rascunho em curso permanece na ordem. Antes do dia de início, **Cancelar ordem** e **Confirmar cancelamento** libertam os IDs pendentes. A ordem é eliminada 24 horas após o cancelamento. Os relatórios e os anexos já guardados são conservados. Numa ordem concluída pode escolher **Deixar de seguir**.
 
@@ -138,22 +150,24 @@ Se a app confirmar que a ordem foi guardada mas não conseguir mostrar o detalhe
 
 ### Corretivas e comissionamentos
 
-Em **Intervenções**, escolha **Manutenções corretivas** ou **Comissionamentos**. Nos ecrãs compactos, as duas opções estão no menu de navegação. Para criar um contrato, o administrador escolhe **Contratos de corretivas** e **Importar contrato**. Preencha o cliente, o nome e as datas. Use a primeira folha de um ficheiro XLSX com um ID já registado por linha na coluna A, sem cabeçalho. Um ID desconhecido ou repetido impede a importação de toda a folha.
+Em **PCVEs**, abra a ficha e escolha **Corretivas** ou **Comissionamentos**. Para criar um contrato, o administrador abre **Gestão → Contratos de corretivas** e escolhe **Criar contrato de corretivas**. Preencha o cliente, o nome e as datas. Use a primeira folha de um ficheiro XLSX com um ID já registado por linha na coluna A, sem cabeçalho. Um ID desconhecido ou repetido impede a importação de toda a folha.
 
 O nome segue o formato **Ano_Cliente_NomeContrato**, com o ano do início. As datas podem começar a partir de 1 de janeiro do ano atual. A data final pode coincidir com o início ou chegar ao segundo aniversário. Ambos os dias contam para a cobertura do PCVE.
 
-1. Na ficha do PCVE, escolha **Nova corretiva**, ou procure o ID no menu das corretivas. A app sugere o contrato válido com início mais recente. Pode escolher outro contrato válido da lista ou **Sem contrato** para uma visita esporádica.
-2. Escreva as **Notas para o técnico** e escolha **Criar corretiva**. Atribua-a na criação ou em **Guardar atribuição**. Para a incluir numa ordem, pesquise **COR-…**.
+Para corrigir o cliente, o nome ou as datas, escolha **Modificar contrato** junto ao contrato de corretivas. Confirme com **Guardar alterações**. Os IDs mantêm-se associados sem voltar a importar a folha de Excel.
+
+1. Em **Corretivas**, escolha **Nova corretiva**. O técnico cria a sua própria corretiva fora de contrato. Para o administrador, a app sugere o contrato válido com início mais recente. Pode escolher outro contrato válido ou **Sem contrato**.
+2. Como administrador, escreva as **Notas para o técnico** e escolha **Criar corretiva**. Atribua-a na criação ou em **Guardar atribuição**. Para a incluir numa ordem, pesquise **COR-…**.
 3. O técnico abre a visita atribuída pela ordem, quando existe. Para entregar um rascunho sincronizado, o administrador escolhe o novo técnico e **Transferir atribuição e rascunho**. A referência, as notas, o rascunho e os anexos enviados seguem juntos.
 
-Para comissionar um PCVE, abra a ficha ou o menu **Comissionamentos** e escolha **Novo comissionamento**. O técnico pode criar o seu próprio comissionamento para um PCVE a que tenha acesso. O administrador pode incluir o comissionamento numa **Nova ordem** ou **Editar ordem**. Pesquise pelo ID do PCVE ou pela referência **COM-…**. Uma ordem pode juntar preventivas, corretivas e comissionamentos do mesmo PCVE. O técnico abre o comissionamento pela ordem quando esta começa. O comissionamento continua sem contrato e usa o mesmo formulário preventivo que a corretiva. O tipo de intervenção aparece no PDF.
+Para comissionar um PCVE, abra a ficha, escolha **Comissionamentos** e escolha **Novo comissionamento**. O técnico pode criar o seu próprio comissionamento para um PCVE a que tenha acesso. O administrador pode incluir o comissionamento numa **Nova ordem** ou **Editar ordem**. Pesquise pelo ID do PCVE ou pela referência **COM-…**. Uma ordem pode juntar preventivas, corretivas e comissionamentos do mesmo PCVE. O técnico abre o comissionamento pela ordem quando esta começa. O comissionamento continua sem contrato e usa o mesmo formulário preventivo que a corretiva. O tipo de intervenção aparece no PDF.
 
 ### Apagar e recuperar pedidos ou IDs (administrador)
 
 | O que foi retirado | Como recuperar com ligação ao servidor |
 | --- | --- |
 | Pedido de corretiva ou comissionamento · **48 horas** | Na ficha de um pedido por fazer ou com rascunho, escolha **Apagar pedido** e escreva **APAGAR**. Na lista do mesmo tipo, escolha **Recuperar pedidos apagados** e **Recuperar pedido**. O rascunho e os anexos sincronizados voltam com o pedido. Um pedido com report fechado fica protegido. |
-| ID de preventiva · **14 dias** | Em **Gestão → Contratos → Gerir IDs do contrato**, escolha **Recuperar IDs retirados** e **Recuperar**. Reimportar o mesmo ID por Excel dentro do prazo também repõe os relatórios. Depois do prazo, a reimportação permite novos trabalhos nesse ID. |
+| ID de preventiva · **14 dias** | Em **Gestão → Contratos de preventivas → Gerir IDs do contrato**, escolha **Recuperar IDs retirados** e **Recuperar**. Reimportar o mesmo ID por Excel dentro do prazo também repõe os relatórios. Depois do prazo, a reimportação permite novos trabalhos nesse ID. |
 | ID de corretiva · **14 dias** | Em **Contratos de corretivas**, abra **Gerir IDs** do contrato. Junto do ID retirado, escolha **Recuperar**. Voltam a cobertura, os pedidos que foram retirados com ela e os respetivos relatórios e anexos. |
 
 Consulte a data e hora limite na lista. Um pedido apagado separadamente mantém o seu prazo de 48 horas. Se também retirou o ID da corretiva, recupere primeiro o ID e depois o pedido dentro desse prazo.
@@ -227,6 +241,8 @@ Uma tensão fora do intervalo pode ser registada e fica assinalada. A indicaçã
 4. Verifique a miniatura e a legibilidade do detalhe relevante. Uma fotografia do equipamento deve permitir identificar claramente o que pretende comprovar.
 
 ### Consultar e corrigir uma evidência
+
+Abra a fotografia pela lupa ou pela miniatura. Use a roda do rato sobre o detalhe e arraste com o botão esquerdo para deslocar a imagem. Ao retirar o ponteiro da área de visualização, volta a ver a fotografia inteira. Num ecrã multitoque, afaste dois dedos para ampliar e levante-os para repor a imagem. A ampliação é temporária e preserva a fotografia original.
 
 Nas fotografias disponíveis no dispositivo, use **Editar fotografia** para abrir a pré-visualização. O botão com a **seta circular**, sem texto, roda 90° para a direita. O botão com o **símbolo de recorte**, também sem texto, ativa ou desativa o recorte; fica colorido quando ativo. O recorte é opcional: arraste os cantos da seleção apenas se precisar. Pode combinar as duas operações e confirmar em **Guardar**. **Repor** desfaz os ajustes e **Cancelar** sai sem alterar a fotografia. O original da galeria permanece intacto. Também pode ampliar ou eliminar a fotografia; se ainda não estiver disponível localmente, descarregue-a primeiro.
 

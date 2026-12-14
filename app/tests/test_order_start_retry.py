@@ -50,6 +50,9 @@ def exercise(executable, port, scenario):
 
     with TemporaryDirectory(prefix="lem-order-start-") as directory, socket.socket() as listener:
         state = Path(directory)
+        # A previous scenario can leave closed loopback connections in TIME_WAIT.
+        if os.name == "posix":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", port))
         app = create_app("sqlite:///" + str(state / "fixture.db"))
 

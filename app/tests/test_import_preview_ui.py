@@ -36,6 +36,7 @@ for width, height in [(320,700), (390,844), (1050,850)]:
     assert js('win.previewDetails(importPreviewList.itemAtIndex(74).modelData).some(row => row.value === "2x AC Type 2")')
     assert js('win.chargerMatches({details:{connectors:"Mennekes Type 2"}}, "ac type 2")')
     assert js('win.chargerMatches({details:{connectors:"AC Type 2"}}, "mennekes type 2")')
+    assert js('win.chargerMatches({details:{connectors:"CCS"}}, "ccs2")')
     assert find_visual(w.contentItem(), "confirmImportButton").property("enabled")
 values["importPreview"] = {"count": 75, "sample": records[:10], "errors": []}
 lem.changed.emit(); QTest.qWait(50)

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
-"""Combined photo editor at Android/desktop sizes, using a mock backend.
+"""Photo preview and editor at Android/desktop sizes, using a mock backend.
 
 Native data-safety tests separately verify image pixels and persistence.
 """
 from pathlib import Path
+from PySide6.QtGui import QWheelEvent
 from shiboken6 import delete
 
 source = Path(__file__).with_name("test_report_tabs.py")
@@ -58,6 +59,110 @@ QTest.qWait(200)
 assert js('photographsFor("EST.01").length') == 1
 
 
+touchscreen = QTest.createTouchDevice()
+
+
+def open_photo_preview():
+    trigger('enlargePhoto_picture')
+    image = find_visual(w.contentItem(), 'photoPreviewImage')
+    assert image and image.parentItem().clip()
+    for _ in range(80):
+        if image.property('paintedWidth') > 0:
+            break
+        QTest.qWait(25)
+    assert image.property('paintedWidth') > 0
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    return image
+
+
+def check_photo_pinch():
+    image = open_photo_preview()
+    # Pick a detail away from both centre lines, including on letterboxed photos.
+    detail = QPoint(round(image.width() / 2 - image.property('paintedWidth') / 8),
+                    round(image.height() / 2 + image.property('paintedHeight') / 8))
+    centre = image.mapToScene(detail).toPoint()
+
+    def touch(action, radius, shift=QPoint(0, 0)):
+        event = QTest.touchEvent(w, touchscreen)
+        for finger, offset in enumerate((-radius, radius)):
+            getattr(event, action)(finger, centre + shift + QPoint(offset, 0), w)
+        event.commit()
+        QTest.qWait(25)
+
+    touch('press', 12)
+    touch('move', 30)
+    touch('move', 70)
+    enlarged = image.scale()
+    assert enlarged > 1.5 and image.rotation() == 0, enlarged
+    assert (image.mapToScene(detail).toPoint() - centre).manhattanLength() <= 2
+    touch('move', 45)
+    assert 1 < image.scale() < enlarged
+    touch('move', 10)
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    touch('move', 60)
+    assert image.scale() > 1
+    touch('release', 60)
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    assert js('photoPreview.opened')
+
+    # A second gesture starts from fit again and follows the moving midpoint.
+    shift = QPoint(12, -8)
+    touch('press', 12)
+    touch('move', 30)
+    touch('move', 70, shift)
+    assert abs(image.scale() - enlarged) < .01
+    assert (image.mapToScene(detail).toPoint() - centre - shift).manhattanLength() <= 2
+    touch('release', 70, shift)
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    pointer_click('closePhotoPreview')
+    assert not js('photoPreview.opened')
+
+
+def check_photo_wheel():
+    image = open_photo_preview()
+    initial_scroll = js('reportScroll.contentY')
+    centre = image.mapToScene(QPoint(round(image.width() / 2), round(image.height() / 2))).toPoint()
+
+    def scroll(position, steps):
+        QTest.mouseMove(w, position)
+        detail = image.mapFromScene(position)
+        wheel = QWheelEvent(position, w.mapToGlobal(position), QPoint(), QPoint(0, 120 * steps),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        app.sendEvent(w, wheel)
+        QTest.qWait(25)
+        assert wheel.isAccepted() and js('reportScroll.contentY') == initial_scroll
+        return image.mapToScene(detail).toPoint()
+
+    first = centre + QPoint(-120, 80)
+    second = centre + QPoint(140, -90)
+    assert scroll(first, 1) == first
+    enlarged = image.scale()
+    assert enlarged > 1
+    assert scroll(second, 2) == second
+    assert image.scale() > enlarged
+    assert scroll(second, -1) == second
+    assert image.scale() > enlarged
+    scroll(centre, -20)
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    scroll(centre, 20)
+    assert image.scale() == 6
+    QTest.mousePress(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+    QTest.mouseMove(w, centre + QPoint(30, 30), 20)
+    QTest.mouseMove(w, second, 20)
+    QTest.mouseRelease(w, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, second)
+    assert image.x() > 0 and image.y() < 0
+    QTest.mouseMove(w, QPoint(10, 10))
+    QTest.qWait(25)
+    assert js('photoPreview.opened')
+    assert image.scale() == 1 and image.x() == image.y() == 0
+    scroll(first, 1)
+    assert image.scale() > 1
+    js('photoPreview.close()')
+    QTest.qWait(100)
+    assert image.scale() == 1 and image.x() == image.y() == 0
+
+
 def check_crop_geometry():
     area = find_visual(w.contentItem(), 'cropImageArea')
     assert area and area.isVisible() and area.width() > 0 and area.height() > 0
@@ -85,11 +190,19 @@ def toggle_crop():
     QTest.qWait(30)
 
 
+w.setWidth(1100)
+w.setHeight(820)
+js('androidCamera=false')
+QTest.qWait(100)
+check_photo_wheel()
+check_photo_pinch()
+
 for width, height in [(320, 760), (360, 760), (640, 360), (1100, 820)]:
     w.setWidth(width)
     w.setHeight(height)
     js('androidCamera=true')
     QTest.qWait(100)
+    check_photo_pinch()
     actions = [find_visual(w.contentItem(), name + '_EST.01')
                for name in ['addPhoto', 'otherAttachments', 'toggleNotes']]
     assert all(action.width() >= 48 and action.height() >= 48 for action in actions)
@@ -223,6 +336,6 @@ QTest.qWait(70)
 edit_button = find_visual(w.contentItem(), 'editPhoto_picture')
 assert edit_button is None or not edit_button.isVisible()
 assert not errors, errors
-print('PASS: unified editor, optional crop, rotation/crop gestures, all orientations, cancel/reset, guarded Save, image/draft controls')
+print('PASS: temporary photo pinch and wheel zoom, mouse drag, unified editor, optional crop, rotation/crop gestures, all orientations, cancel/reset, guarded Save, image/draft controls')
 print('Previews:', PREVIEW_DIR)
 delete(engine)

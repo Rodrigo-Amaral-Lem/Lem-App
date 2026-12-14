@@ -300,6 +300,42 @@ def checks():
         js('page="admin"')
         trigger("manageContractIds")
         assert js('contractIdsDialog.opened && managedIds.count === 1')
+        pointer_click("managedIdsFilterButton")
+        draft_option = find_visual(w.contentItem(), "managedIdsFilterButton_draft")
+        assert draft_option.property("text") == "IDs com rascunho (0)"
+        values["chargers"].append({
+            "id": "mixed", "external_id": "PCVE-072", "details": {},
+            "reports": [{"id": "first", "status": "closed"}, {"id": "second", "status": "draft"}],
+        })
+        lem.chargersChanged.emit()
+        QTest.qWait(100)
+        assert draft_option.property("text") == "IDs com rascunho (1)"
+        pointer_click("managedIdsFilterButton_allIds")
+        for key, expected in (("closed", "mixed"), ("draft", "mixed"), ("withoutReports", "membership")):
+            pointer_click("managedIdsFilterButton")
+            pointer_click("managedIdsFilterButton_" + key)
+            assert js("managedIds.count") == 1
+            assert js("managedIds.model[0].id") == expected
+        js('contractIdSearch.text="072"')
+        assert js("managedIds.count") == 0
+        pointer_click("managedIdsFilterButton")
+        assert js("managedIdsFilter.counts.allIds === 2 && managedIdsFilter.counts.withoutReports === 1")
+        pointer_click("managedIdsFilterButton_withoutReports")
+        assert js('catalogReportFilter === "allIds"')
+        w.resize(568, 320)
+        QTest.qWait(120)
+        js("contractIdSearch.clear()")
+        pointer_click("managedIdsFilterButton")
+        pointer_click("managedIdsFilterButton_draft")
+        assert js("managedIds.height >= touchHeight && managedIds.model[0].id === 'mixed'")
+        w.resize(1100, 770)
+        QTest.qWait(120)
+        js("contractIdsDialog.close()")
+        QTest.qWait(100)
+        trigger("manageContractIds")
+        assert js('managedIds.count === 2 && !contractIdSearch.text')
+        values["chargers"].pop()
+        lem.chargersChanged.emit()
         trigger("editContractPcve_membership")
         assert js('pcveEditDialog.opened && pcveEditDialog.stationId === "station"')
         js("pcveEditDialog.close()")

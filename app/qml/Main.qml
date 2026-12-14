@@ -515,7 +515,7 @@ ApplicationWindow {
         view.contentY = Math.max(0, Math.min(target, view.contentHeight - view.height));
         event.accepted = true;
     }
-    readonly property real pageGap: win.compact ? 8 : 12
+    readonly property real pageGap: page === "catalog" && catalogPage.shortLayout ? 4 : win.compact ? 8 : 12
     readonly property real pageChromeHeight: {
         if (page === "report")
             return reportChrome.implicitHeight;
@@ -541,26 +541,15 @@ ApplicationWindow {
             c.lineWidth = 2;
             c.lineCap = "round";
             c.lineJoin = "round";
-            if (kind === "allIds") {
-                for (const y of [.23, .50, .77]) {
-                    c.beginPath();
-                    c.moveTo(width * .12, height * y);
-                    c.lineTo(width * .17, height * y);
-                    c.moveTo(width * .36, height * y);
-                    c.lineTo(width * .88, height * y);
-                    c.stroke();
-                }
-            } else if (kind === "withReports" || kind === "withoutReports") {
-                c.strokeRect(width * .17, height * .09, width * .66, height * .82);
+            if (kind === "filter") {
                 c.beginPath();
-                if (kind === "withReports") {
-                    c.moveTo(width * .31, height * .51);
-                    c.lineTo(width * .45, height * .65);
-                    c.lineTo(width * .69, height * .36);
-                } else {
-                    c.moveTo(width * .34, height * .50);
-                    c.lineTo(width * .66, height * .50);
-                }
+                c.moveTo(width * .08, height * .14);
+                c.lineTo(width * .92, height * .14);
+                c.lineTo(width * .60, height * .53);
+                c.lineTo(width * .60, height * .78);
+                c.lineTo(width * .40, height * .90);
+                c.lineTo(width * .40, height * .53);
+                c.closePath();
                 c.stroke();
             } else if (kind === "erase") {
                 c.beginPath();
@@ -1217,6 +1206,99 @@ ApplicationWindow {
         if (page === "catalog" && lem.user.id && !lem.contracts.length) page = homePage;
         else if (!canBrowseContracts && inContractMenu) page = homePage;
     }
+
+    component ReportFilterButton: LabelledIconButton {
+        id: filterButton
+        readonly property var options: [
+            {key: "allIds", label: "Todos os IDs", shortLabel: "Todos"},
+            {key: "closed", label: "IDs com reports fechados", shortLabel: "Fechados"},
+            {key: "withoutReports", label: "IDs sem reports", shortLabel: "Sem reports"},
+            {key: "draft", label: "IDs com rascunho", shortLabel: "Rascunhos"},
+            {key: "withReports", label: "IDs com reports", shortLabel: "Com reports"}
+        ]
+        // Count contract IDs before either search is applied. Only the open
+        // menu needs the totals, including updates from local edits or sync.
+        readonly property var counts: {
+            const totals = {};
+            if (filterMenu.visible) {
+                for (const option of options)
+                    totals[option.key] = 0;
+                for (const charger of lem.chargers) {
+                    for (const option of options) {
+                        if (win.matchesReportFilter(charger, option.key))
+                            ++totals[option.key];
+                    }
+                }
+            }
+            return totals;
+        }
+        property int selectedIndex: 0
+        readonly property string value: options[selectedIndex].key
+        signal activated()
+        symbol: "filter"
+        text: options[selectedIndex].shortLabel
+        primary: value !== "allIds"
+        Accessible.name: "Filtrar IDs por report. " + options[selectedIndex].label
+        onClicked: {
+            Qt.inputMethod.hide();
+            filterMenu.open();
+        }
+        Base.Menu {
+            id: filterMenu
+            popupType: Popup.Item
+            width: Math.min(280, win.width - 24)
+            x: parent.width - width
+            y: parent.height
+            topMargin: win.SafeArea.margins.top + 4
+            bottomMargin: win.SafeArea.margins.bottom + 4
+            palette: lightPalette
+            background: Rectangle { color: "white"; border.color: win.outline; radius: 8 }
+            Repeater {
+                model: filterButton.options
+                DestinationItem {
+                    id: filterOption
+                    required property var modelData
+                    required property int index
+                    readonly property int total: filterButton.counts[modelData.key] || 0
+                    objectName: filterButton.objectName + "_" + modelData.key
+                    text: modelData.label + " (" + total + ")"
+                    current: filterButton.selectedIndex === index
+                    contentItem: RowLayout {
+                        spacing: 12
+                        Text {
+                            Layout.fillWidth: true
+                            text: filterOption.modelData.label
+                            color: win.ink
+                            font.bold: filterOption.current
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            text: filterOption.total
+                            color: win.brandPrimary
+                            font.bold: true
+                        }
+                    }
+                    rightPadding: 14
+                    onTriggered: {
+                        filterButton.selectedIndex = index;
+                        filterButton.activated();
+                    }
+                }
+            }
+        }
+    }
+    // Match the ID once, keeping all its interventions accessible. A charger
+    // with both a draft and a closed report belongs to both status filters.
+    function matchesReportFilter(charger, filter) {
+        if (filter === "allIds")
+            return true;
+        const reports = charger.reports || [];
+        if (filter === "withoutReports")
+            return reports.length === 0;
+        if (filter === "withReports")
+            return reports.length > 0;
+        return reports.some(report => report.status === filter);
+    }
     // Keep the catalogue model stable while editing a report. Restore by ID rather
     // than absolute pixels: adding a draft can change the height of a card.
     property var catalogRows: []
@@ -1224,7 +1306,7 @@ ApplicationWindow {
     // serializing the displayed catalogue again on every refresh.
     property string catalogEncoded: "[]"
     property string catalogScope: ""
-    property string catalogReportFilter: "allIds"
+    readonly property string catalogReportFilter: catalogFilter.value
     function currentCatalogScope() {
         return JSON.stringify([lem.contractId(), search.text, catalogReportFilter]);
     }
@@ -1288,7 +1370,9 @@ ApplicationWindow {
         for (const key in details) {
             if (key === "source" || obsoletePcveField(key)) continue;
             const value = details[key];
-            if (value !== null && typeof value === "object") {
+            if (key === "connectors" && value) {
+                parts.push(String(value), pcveConnectorText(value));
+            } else if (value !== null && typeof value === "object") {
                 for (const column in value)
                     parts.push(String(value[column]));
             } else if (value !== null && value !== undefined)
@@ -1305,14 +1389,8 @@ ApplicationWindow {
         if (!restore && sameScope)
             rememberCatalogPosition();
         const needle = search.text.trim().toLowerCase();
-        const rows = lem.chargers.filter(charger => {
-            const hasReports = (charger.reports || []).length > 0;
-            if (catalogReportFilter === "withReports" && !hasReports)
-                return false;
-            if (catalogReportFilter === "withoutReports" && hasReports)
-                return false;
-            return chargerMatches(charger, needle);
-        });
+        const rows = lem.chargers.filter(charger =>
+            matchesReportFilter(charger, catalogReportFilter) && chargerMatches(charger, needle));
         const encodedRows = JSON.stringify(rows);
         if (encodedRows === catalogEncoded && !restore && sameScope)
             return;
@@ -1743,6 +1821,10 @@ ApplicationWindow {
         if (record.contract_notes !== undefined) rows.push({label: "Notas", value: record.contract_notes});
         return rows;
     }
+    function pcveConnectorText(value) {
+        const entries = lem.stationConnectorEntries(value);
+        return entries.length ? entries.join("; ") : String(value);
+    }
     function pcveFields(details) {
         const rows = [];
         for (const field of fields) {
@@ -1750,7 +1832,7 @@ ApplicationWindow {
             if (field.key === "external_id" || value === undefined || value === null || String(value).trim() === "")
                 continue;
             const label = field.key === "power" ? "Potência (" + (details.power_unit || "kVA") + ")" : field.label;
-            rows.push({label: label, value: lem.connectorText(String(value))});
+            rows.push({label: label, value: field.key === "connectors" ? pcveConnectorText(value) : lem.connectorText(String(value))});
         }
         for (const key of Object.keys(details)) {
             const value = details[key];
@@ -3216,6 +3298,7 @@ ApplicationWindow {
         onValidChanged: if (visible && !valid) close()
         onAboutToShow: {
             contractIdSearch.clear();
+            managedIdsFilter.selectedIndex = 0;
             if (win.canManagePcves)
                 lem.refreshStations();
         }
@@ -3225,35 +3308,53 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(win.width - 24, 620)
         height: Math.min(win.height - win.SafeArea.margins.top - win.SafeArea.margins.bottom - 24, 640)
-        contentItem: ColumnLayout {
+        contentItem: GridLayout {
+            id: idsLayout
+            // In landscape, leave room for the filtered list between the actions.
+            columns: contractIdsDialog.height < 400 && contractIdsDialog.width >= 480 ? 2 : 1
             UiLabel {
                 text: contractBox.selectedName
                 textFormat: Text.PlainText
                 font.bold: true
                 wrapMode: Text.Wrap
+                Layout.columnSpan: idsLayout.columns
                 Layout.fillWidth: true
             }
             UiButton {
                 objectName: "importContractIds"
-                text: "Adicionar ou atualizar por Excel"
+                text: idsLayout.columns === 2 ? "Importar Excel…" : "Adicionar ou atualizar por Excel"
                 enabled: contractIdsDialog.valid && !lem.busy
-                Layout.fillWidth: true
+                Layout.fillWidth: idsLayout.columns === 1
                 onClicked: pcveImportDialog.start(contractIdsDialog.contractId)
             }
-            UiTextField {
-                id: contractIdSearch
-                objectName: "contractIdSearch"
-                placeholderText: "Pesquisar um ID…"
-                Accessible.name: "Pesquisar IDs do contrato"
+            RowLayout {
                 Layout.fillWidth: true
+                UiTextField {
+                    id: contractIdSearch
+                    objectName: "contractIdSearch"
+                    placeholderText: "Pesquisar ID…"
+                    Accessible.name: "Pesquisar IDs do contrato"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                }
+                ReportFilterButton {
+                    id: managedIdsFilter
+                    objectName: "managedIdsFilterButton"
+                }
             }
             ListView {
                 id: managedIds
+                Layout.columnSpan: idsLayout.columns
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: contractIdsDialog.visible && contractIdsDialog.valid
-                    ? lem.chargers.filter(row => row.external_id.toLowerCase().includes(contractIdSearch.text.trim().toLowerCase())) : []
+                model: {
+                    if (!contractIdsDialog.visible || !contractIdsDialog.valid)
+                        return [];
+                    const needle = contractIdSearch.text.trim().toLowerCase();
+                    return lem.chargers.filter(row => win.matchesReportFilter(row, managedIdsFilter.value)
+                        && row.external_id.toLowerCase().includes(needle));
+                }
                 ScrollBar.vertical: ScrollBar {}
                 delegate: RowLayout {
                     required property var modelData
@@ -3292,16 +3393,29 @@ ApplicationWindow {
                     visible: managedIds.count === 0
                     width: parent.width
                     wrapMode: Text.Wrap
-                    text: lem.refreshing ? "A carregar IDs…" : contractIdSearch.text.trim() ? "Nenhum ID corresponde à pesquisa." : "Sem IDs associados ao contrato."
+                    text: lem.refreshing ? "A carregar IDs…"
+                        : !lem.chargers.length ? "Sem IDs associados ao contrato."
+                        : managedIdsFilter.value === "allIds" ? "Nenhum ID corresponde à pesquisa."
+                        : "Nenhum ID corresponde ao filtro" + (contractIdSearch.text.trim() ? " e à pesquisa." : ".")
                 }
             }
-            UiButton {
-                text: "Recuperar IDs retirados"
+            GridLayout {
+                columns: idsLayout.columns
+                Layout.columnSpan: idsLayout.columns
                 Layout.fillWidth: true
-                enabled: contractIdsDialog.valid && !lem.busy
-                onClicked: membershipDialog.begin(contractIdsDialog.contractId, contractBox.selectedName, false)
+                UiButton {
+                    text: "Recuperar IDs retirados"
+                    Layout.fillWidth: true
+                    enabled: contractIdsDialog.valid && !lem.busy
+                    onClicked: membershipDialog.begin(contractIdsDialog.contractId, contractBox.selectedName, false)
+                }
+                UiButton {
+                    text: "Fechar"
+                    Accessible.name: "Fechar gestão de IDs"
+                    Layout.fillWidth: true
+                    onClicked: contractIdsDialog.close()
+                }
             }
-            UiButton { text: "Fechar"; Accessible.name: "Fechar gestão de IDs"; Layout.fillWidth: true; onClicked: contractIdsDialog.close() }
         }
     }
     Dialog {
@@ -4313,13 +4427,25 @@ ApplicationWindow {
     }
     Dialog {
         id: photoPreview
-        onClosed: photoSource = ""
+        function resetZoom() {
+            pinch.persistentScale = 1;
+            previewImage.scale = 1;
+            previewImage.x = 0;
+            previewImage.y = 0;
+        }
+        onClosed: {
+            resetZoom();
+            photoSource = "";
+        }
         title: "Evidência fotográfica"
         modal: true
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(win.width - 24, 900)
-        height: Math.min(win.height - 32, 720)
+        // A centred dialog needs room for the larger system inset on either side.
+        readonly property real horizontalInset: Math.max(win.SafeArea.margins.left, win.SafeArea.margins.right)
+        readonly property real verticalInset: Math.max(win.SafeArea.margins.top, win.SafeArea.margins.bottom)
+        width: Math.min(win.width - 2 * Math.max(12, horizontalInset + 4), 900)
+        height: Math.min(win.height - 2 * Math.max(16, verticalInset + 4), 720)
         property url photoSource: ""
         palette: lightPalette
         background: Rectangle {
@@ -4328,17 +4454,74 @@ ApplicationWindow {
             border.color: win.outline
         }
         contentItem: ColumnLayout {
-            Image {
-                source: photoPreview.photoSource
-                // Large previews are transient; thumbnails keep their own cache.
-                cache: false
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                fillMode: Image.PreserveAspectFit
-                autoTransform: true
-                asynchronous: true
-                sourceSize.width: 1600
-                sourceSize.height: 1600
+                clip: true
+
+                Image {
+                    id: previewImage
+                    objectName: "photoPreviewImage"
+                    width: parent.width
+                    height: parent.height
+                    source: photoPreview.photoSource
+                    // Large previews are transient; thumbnails keep their own cache.
+                    cache: false
+                    fillMode: Image.PreserveAspectFit
+                    autoTransform: true
+                    asynchronous: true
+                    sourceSize.width: 1600
+                    sourceSize.height: 1600
+                }
+
+                PinchHandler {
+                    id: pinch
+                    target: previewImage
+                    enabled: photoPreview.opened && previewImage.status === Image.Ready
+                    rotationAxis.enabled: false
+                    scaleAxis.minimum: 1
+                    scaleAxis.maximum: 6
+                    // Neither gesture should expose extra space around the fitted photo.
+                    xAxis.maximum: (persistentScale - 1) * previewImage.paintedWidth / 2
+                    xAxis.minimum: -xAxis.maximum
+                    yAxis.maximum: (persistentScale - 1) * previewImage.paintedHeight / 2
+                    yAxis.minimum: -yAxis.maximum
+                    onActiveChanged: {
+                        if (!active)
+                            photoPreview.resetZoom();
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: !win.androidCamera && pinch.enabled && !pinch.active
+                    hoverEnabled: true
+                    cursorShape: previewImage.scale === 1 ? Qt.ArrowCursor
+                                : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    drag.target: previewImage.scale > 1 ? previewImage : null
+                    drag.minimumX: pinch.xAxis.minimum
+                    drag.maximumX: pinch.xAxis.maximum
+                    drag.minimumY: pinch.yAxis.minimum
+                    drag.maximumY: pinch.yAxis.maximum
+                    onExited: {
+                        if (!pinch.active)
+                            photoPreview.resetZoom();
+                    }
+                    onWheel: wheel => {
+                        wheel.accepted = true;
+                        const steps = wheel.angleDelta.y / 120 || wheel.pixelDelta.y / 100;
+                        const scale = Math.max(pinch.scaleAxis.minimum, Math.min(pinch.scaleAxis.maximum,
+                                               previewImage.scale * Math.pow(1.25, steps)));
+                        // Keep the same photo pixel under the pointer as the image scales about its centre.
+                        const ratio = scale / previewImage.scale;
+                        const x = wheel.x - width / 2;
+                        const y = wheel.y - height / 2;
+                        pinch.persistentScale = scale;
+                        previewImage.scale = scale;
+                        previewImage.x = Math.max(drag.minimumX, Math.min(drag.maximumX, x + (previewImage.x - x) * ratio));
+                        previewImage.y = Math.max(drag.minimumY, Math.min(drag.maximumY, y + (previewImage.y - y) * ratio));
+                    }
+                }
             }
             UiIconButton {
                 objectName: "closePhotoPreview"
@@ -5407,6 +5590,13 @@ ApplicationWindow {
             id: catalogPage
             visible: win.page === "catalog"
             anchors.fill: parent
+            readonly property bool shortLayout: win.androidCamera && win.height <= 420
+            // The overlay grows again in portrait. Keep the first ID below it
+            // if the list was at the top, without resetting a scrolled list.
+            onShortLayoutChanged: {
+                if (visible && chargerList && chargerList.atYBeginning)
+                    Qt.callLater(chargerList.positionViewAtBeginning);
+            }
             ChromeBackdrop {}
             ScrollChrome {
                 id: catalogChrome
@@ -5415,6 +5605,7 @@ ApplicationWindow {
                 contentSpacing: 5
                 UiLabel {
                     text: "Carregadores do contrato"
+                    visible: !catalogPage.shortLayout
                     font.pixelSize: 23
                     font.bold: true
                 }
@@ -5488,9 +5679,10 @@ ApplicationWindow {
                             onTriggered: win.refreshCatalog(false)
                         }
                         implicitHeight: win.touchHeight
-                        placeholderText: "Pesquisar carregadores…"
+                        placeholderText: win.width < 420 ? "Pesquisar…" : "Pesquisar carregadores…"
                         Accessible.name: "Pesquisar por ID, série, morada, modelo ou CPE"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         selectByMouse: true
                         Keys.onEscapePressed: text = ""
                         onAccepted: Qt.inputMethod.hide()
@@ -5505,15 +5697,10 @@ ApplicationWindow {
                             search.forceActiveFocus();
                         }
                     }
-                    UiIconButton {
+                    ReportFilterButton {
+                        id: catalogFilter
                         objectName: "catalogReportFilterButton"
-                        symbol: win.catalogReportFilter
-                        primary: symbol !== "allIds"
-                        text: symbol === "withReports" ? "IDs com reports" : symbol === "withoutReports" ? "IDs sem reports" : "Todos os IDs"
-                        onClicked: {
-                            win.catalogReportFilter = symbol === "allIds" ? "withReports" : symbol === "withReports" ? "withoutReports" : "allIds";
-                            win.refreshCatalog(false);
-                        }
+                        onActivated: win.refreshCatalog(false)
                     }
                 }
                 UiLabel {

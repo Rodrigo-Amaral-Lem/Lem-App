@@ -327,6 +327,12 @@ attrs["invalidatePreview"] = Slot()(invalidatePreview)
 def connectorText(self, text):
     return re.sub(r'\bMennekes\s+(?:Type|Tipo)\s*2\b', 'AC Type 2', text, flags=re.I)
 attrs['connectorText'] = Slot(str, result=str)(connectorText)
+
+def stationConnectorEntries(self, value):
+    entries = connectorText(self, str(value)).split(";")
+    return ["CCS2" if item.strip() == "CCS" else item.strip() for item in entries if item.strip()]
+
+attrs["stationConnectorEntries"] = Slot("QVariant", result="QStringList")(stationConnectorEntries)
 Lem = type("Lem", (QObject,), attrs)
 lem = Lem()
 notified_current = None

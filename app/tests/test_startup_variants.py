@@ -7,6 +7,7 @@ Uses the existing isolated QML backend; no network or user data is touched.
 Run with PySide6 and its rcc tool installed: python app/tests/test_startup_variants.py
 """
 from pathlib import Path
+from time import monotonic
 import subprocess
 import tempfile
 import PySide6
@@ -50,6 +51,11 @@ with tempfile.TemporaryDirectory(prefix="lem-startup-") as tmp:
         assert js("startupAnimation.visible") == (choice != 0)
         assert js("splashActive")
         if choice:
+            # Frame decoding is asynchronous. Playback starts only once every
+            # frame is ready, and the app falls back to the logo after 3 s.
+            deadline = monotonic() + 2.9
+            while not js("startupAnimation.framesReady") and monotonic() < deadline:
+                QTest.qWait(20)
             assert js("startupAnimation.status") == 1
             assert js("startupAnimation.frameCount") >= 6
             QTest.qWait(700)
