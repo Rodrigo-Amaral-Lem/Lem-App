@@ -47,6 +47,12 @@ From the full list, search by ID, reference or contract. To create a request onl
 **Nova corretiva** or **Novo comissionamento**. If prompted, find the station by ID, address
 or serial number. For a request assigned through an order, choose **Abrir ordem** with its
 OT code. **Voltar** returns to the request.
+**Rascunho · por sincronizar** identifies work still on this device. Choose **Abrir rascunho**
+to resume it. If the request has since been scheduled, open its order and continue the same
+visit. **Fechado · por sincronizar** means the device still needs to send the closure.
+Once confirmed, **Consultar relatório** opens that visit even before the next order refresh.
+The order counts confirmed closures immediately. **A aguardar atualização** means the
+last intervention has a receipt and the order still needs to refresh.
 Technicians can create their own out-of-contract corrective visits. Administrators manage
 corrective contracts under **Gestão → Contratos de corretivas**.
 **Relatórios associados** lists the reports you can read through direct contract assignments or work-order visits. Back returns to the same PCVE and scroll position. Offline, it shows reports saved on this device.
@@ -57,6 +63,16 @@ Use the postal address and coordinates for navigation. The site-name field is om
 Manufacturer, model and serial corrections entered in a report are applied to the central station
 when closure succeeds, with conflict checks. Earlier reports retain their historical snapshots.
 
+Check the preview of each partial sheet. **Potência (kVA)** and **Operador atual** update
+the shared PCVE even when other template columns are absent. **Campo adicional** identifies
+extra columns. Use one operator column and write the number of sockets once, e.g. **2 x CCS2**.
+If the server reports a conflict, review the changes and preview the workbook again. If the
+connection drops during confirmation, retry that same confirmation.
+
+Power and power limits use kVA throughout the catalogue, reports and exports. A legacy kW
+label is corrected without changing the number. If two additional power fields would
+have the same name, a suffix such as **· 2** keeps both visible. They remain separate
+from the main PCVE value. Original closed records remain archived.
 Excel import accepts empty model, serial number, energy supply, power and power-limit cells.
 Model (EST.03) and serial number (EST.04) must be filled before closing a report, both offline
 and on the server. Drafts can be saved while these fields are still empty.
@@ -130,6 +146,8 @@ clockwise 90° rotation and an optional **Recortar** icon button, initially off.
 selected area with the image; disabling crop saves the whole rotated image. **Repor** resets the
 preview and **Cancelar** discards it. **Guardar** applies rotation and crop together, creating one
 replacement private image and queuing the old evidence for removal only after durable local saving.
+Rotating or cropping an image preserves its position among the photographs of the same item,
+including edits made before the first upload.
 Saving without changes retains the evidence ID and avoids recompression/upload. The preview stays
 open if the edit cannot be accepted; saving waits for active sync/attachment operations to finish.
 Preview/download availability depends on whether the original is cached. Videos use playback/download
@@ -316,7 +334,9 @@ Open the order to see who owns the accepted draft. A distinct unsent copy remain
 
 For a replanned corrective or commissioning visit, start its draft from the new order. The draft and evidence from the impeded visit remain available through recovery. If the office schedules a future order while an individually shared report is offline, the App keeps it pending and rechecks the start restriction on Sync. It also rechecks automatically while online.
 
-For an individual handoff, first sync the outgoing technician's changes. In the intervention, the administrator selects the next technician under **Atribuição individual** and chooses **Transferir atribuição e rascunho**. The new technician receives the same draft and its synchronized evidence. If another user changes the draft before the action, review the refreshed intervention and try again.
+For an individual handoff, first sync the outgoing technician's changes. In the intervention, the administrator selects the next technician under **Técnico responsável** and chooses **Transferir atribuição e rascunho**. The new technician receives the same draft and its synchronized evidence. If another user changes the draft before the action, review the refreshed intervention and try again.
+
+If **Técnico indisponível na lista** appears, wait for the user list to load and check the account if the message persists. To remove an existing assignment deliberately, select **Sem atribuição individual** and choose **Guardar atribuição**.
 
 A decimal point or comma in an integer mA reading remains visible until corrected. Review and correct the value before closure. A rejected oversized report reopens under its original ID. The device keeps its evidence and checks the finish against the recorded start.
 
@@ -326,4 +346,7 @@ An online administrator opens a pending corrective or commissioning request (inc
 
 In **Contratos de corretivas**, select the contract’s **Gerir IDs** row. **Retirar** starts a 14-day recovery period. **Recuperar** against that ID restores its coverage and the jobs and reports taken out with it. A separately deleted job keeps its original 48-hour deadline. Restore the coverage first, then the job while both actions are still available. A whole preventive contract has its own 30-day recovery procedure.
 
-Refresh the membership list if a removal is refused after another administrator recovers the ID. When a pending intervention is permanently deleted, its work-order visit records the impediment. If it was the last pending item, the order completes.
+Refresh the membership list if a removal is refused after another administrator recovers the ID.
+While a preventive contract is in the trash, its visits remain pending. Permanent deletion of
+the contract or an intervention request records an impediment on each affected pending visit
+and notifies the administrators following the order. The order completes when no visits remain pending.

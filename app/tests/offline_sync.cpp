@@ -66,6 +66,74 @@ public slots:
     void view(const QUrl &) {} // Test PDFs must never launch an external viewer.
 };
 struct LemReviewTest {
+    static int scheduledIntervention(const QString &root) {
+        const auto target = QStringLiteral("scheduled-repair");
+        const auto note = QStringLiteral("Medição Âncora / North gate");
+        const QJsonObject tech{{"id", "field"}, {"name", "Ângela França"}, {"role", "tech"}};
+        const QJsonObject job{{"id", target}, {"kind", "corrective"}, {"reference", "COR-01"},
+                              {"external_id", "PCVE-01"}, {"station_id", "station"}, {"details", QJsonObject{}}};
+        const QJsonObject item{{"id", "visit"}, {"target", target}, {"contract_id", target},
+                               {"kind", "corrective"}, {"available", true}, {"state", "pending"},
+                               {"drafts", QJsonArray{}}};
+        QString id;
+        {
+            Lem client(root);
+            client.m_user = tech;
+            client.loadUser();
+            client.m_contracts = QJsonArray{QJsonObject{{"id", target}, {"intervention", job}}};
+            CHECK(client.prepareIntervention(target).isEmpty() && client.openReport(target));
+            id = client.m_current.value("id").toString();
+            client.answer("FIN.03", "", note);
+            CHECK(client.logout());
+            client.m_user = {{"id", "office"}, {"name", "Office"}, {"role", "admin"}};
+            client.loadUser();
+            CHECK(client.m_reports.isEmpty() && client.localOrderDrafts().isEmpty());
+            CHECK(client.logout());
+            client.m_user = tech;
+            client.loadUser();
+            CHECK(client.prepareIntervention(target) == id && client.openReport(target, id));
+
+            // The order arrived before the first upload. The server accepted
+            // the individual draft but the next order refresh never arrived.
+            client.m_orders = QJsonArray{QJsonObject{{"id", "order"}, {"started", true}, {"items", QJsonArray{item}}}};
+            auto saved = client.m_current;
+            saved["revision"] = 1;
+            CHECK(client.mergeSync(saved, true));
+            CHECK(!client.m_current["dirty"].toBool() && client.saveLastUser());
+        }
+        Lem resumed(root);
+        const auto selected = resumed.prepareOrderReport("order", "visit");
+        CHECK(resumed.openReport(target, selected));
+        CHECK(resumed.m_current["id"] == id && resumed.m_reports.size() == 1);
+        CHECK(resumed.m_current["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == note);
+        CHECK(resumed.localOrderDrafts().value(target).toMap().value("synced").toBool());
+        CHECK(!resumed.m_current.contains("_order_item") && !resumed.m_current["dirty"].toBool());
+        resumed.answer("FIN.03", "", note + " · South");
+        CHECK(!resumed.localOrderDrafts().value(target).toMap().value("synced").toBool());
+        CHECK(resumed.flushEdits());
+        resumed.loadUser();
+        CHECK(resumed.prepareOrderReport("order", "visit") == id && resumed.openReport(target, id));
+        CHECK(resumed.m_current["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == note + " · South");
+
+        // The acknowledged closure includes the visit, but the device loses
+        // connectivity before it receives the updated order.
+        auto closed = resumed.m_current;
+        closed["status"] = "closed";
+        closed["revision"] = 2;
+        closed["work_item_id"] = "visit";
+        resumed.m_reports[id] = closed;
+        CHECK(resumed.mergeSync(closed, true));
+        resumed.loadUser();
+        CHECK(resumed.prepareOrderReport("order", "visit") == id);
+        CHECK(resumed.openReport(target, id) && resumed.m_current["status"] == "closed");
+        CHECK(resumed.localOrderDrafts().value("visit").toMap().value("closed").toBool());
+        auto next = item;
+        next["id"] = "next-visit";
+        resumed.m_orders = QJsonArray{QJsonObject{{"id", "next"}, {"started", true}, {"items", QJsonArray{next}}}};
+        CHECK(resumed.prepareOrderReport("next", "next-visit").isEmpty());
+        return 0;
+    }
+
     static int independentVisitCopies(const QString &root) {
         Lem client(root);
         client.demo();
@@ -558,6 +626,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (args.size() == 1) {
+        CHECK(LemReviewTest::scheduledIntervention(temp.filePath("scheduled-repair")) == 0);
+        qInfo() << "PASS: resuming an individual draft through a newly scheduled visit after an account switch";
         CHECK(LemReviewTest::independentVisitCopies(temp.filePath("independent-visits")) == 0);
         qInfo() << "PASS: independent visit copies, legacy journals, manifest and legitimate bindings";
         CHECK(LemReviewTest::preservesDeletedReport(temp.filePath("server-deleted")));
@@ -1445,6 +1515,12 @@ int main(int argc, char **argv) {
     CHECK(c.current()["dirty"].toBool());
     CHECK(c.current()["payload"].toMap()["answers"].toMap()["FIN.03"].toMap()["notes"] == "REJECT_413");
     qInfo() << "PASS: rejected report preserved; next queued report synchronized";
+    CHECK(settled(c));
+    c.answer("FIN.03", "", "Inspeção Âncora / shorter field note");
+    c.reportSyncBoundary();
+    CHECK(until([&] { return !c.current()["dirty"].toBool() && !c.syncing(); }, 6000));
+    CHECK(notes(c, "FIN.03") == "Inspeção Âncora / shorter field note");
+    qInfo() << "PASS: a new edit after HTTP 413 automatically resumed the rejected draft";
     // Two distinct users: a clean observer cache must follow the owner's closure.
     Lem owner(temp.path() + "/owner-visibility"), viewer(temp.path() + "/viewer-visibility");
     owner.setServer(integrationServer());
@@ -1598,9 +1674,33 @@ int main(int argc, char **argv) {
         if (entry.toMap()["name"].toString().contains("Retention integration")) retainedContract=entry.toMap()["id"].toString();
     CHECK(!retainedContract.isEmpty());
     administrator.selectContract(retainedContract); CHECK(settled(administrator));
-    administrator.analyseExcel(QUrl::fromLocalFile(app.arguments().value(app.arguments().indexOf("--xlsx") + 1))); CHECK(settled(administrator));
-    administrator.previewExcel("Parque", 1, {{"external_id","Identificador"},{"model","Modelo"},{"serial","Série"},{"connectors","Tomadas"}}); CHECK(settled(administrator));
+    const auto workbook = QUrl::fromLocalFile(app.arguments().value(app.arguments().indexOf("--xlsx") + 1));
+    const QVariantMap columns{{"external_id","Identificador"},{"model","Modelo"},{"serial","Série"},{"connectors","Tomadas"}};
+    administrator.analyseExcel(workbook);
+    CHECK(settled(administrator));
+    administrator.previewExcel("Parque", 1, columns);
+    CHECK(settled(administrator) && !administrator.importPreview().isEmpty());
+
+    // Another device adds the same memberships after the first administrator's review.
+    auto &colleague = c;
+    colleague.refresh();
+    CHECK(settled(colleague) && colleague.authenticated());
+    colleague.selectContract(retainedContract);
+    CHECK(settled(colleague));
+    colleague.analyseExcel(workbook);
+    CHECK(settled(colleague));
+    colleague.previewExcel("Parque", 1, columns);
+    CHECK(settled(colleague));
+    colleague.commitExcel();
+    CHECK(settled(colleague) && !colleague.chargers().isEmpty());
+    administrator.commitExcel();
+    CHECK(settled(administrator) && administrator.importPreview().isEmpty());
+    CHECK(administrator.message() == "Os dados da importação mudaram. Reveja o Excel e repita a pré-visualização.");
+    administrator.previewExcel("Parque", 1, columns);
+    CHECK(settled(administrator) && !administrator.importPreview().isEmpty());
     administrator.commitExcel(); CHECK(settled(administrator));
+    CHECK(!administrator.chargers().isEmpty() && administrator.importPreview().isEmpty());
+    qInfo() << "PASS: stale Excel preview retired, original workbook rechecked and confirmed";
     const auto retainedCharger=administrator.chargers().first().toMap()["id"].toString();
     administrator.assignUser(owner.user()["id"].toString()); CHECK(settled(administrator));
     retained.setServer(integrationServer());
@@ -1677,6 +1777,20 @@ int main(int argc, char **argv) {
     CHECK(administrator.current()["correction"].toMap()["source_id"] == sharedId);
     CHECK(administrator.current()["photos"].toList().size() == originalPhotoCount);
     CHECK(administrator.photoDownloadSummary()["missing"].toInt() == originalPhotoCount);
+    // Saving only the dates must reach the private draft without another edit,
+    // navigation or manual sync. The technician's closed report stays intact.
+    const int initialRevision = administrator.current()["revision"].toInt();
+    CHECK(administrator.setCorrectionTimes("2026-10-01T09:00:00+01:00", "2026-10-01T11:30:12+01:00"));
+    CHECK(until([&] { return !administrator.current()["dirty"].toBool() && !administrator.syncing(); }, 15000));
+    CHECK(administrator.current()["revision"].toInt() == initialRevision + 1);
+    CHECK(administrator.current()["status"] == "draft");
+    administrator.refreshReport();
+    CHECK(settled(administrator));
+    const auto savedDates = LemReviewTest::persistedReport(administrator, correctionId)["payload"].toObject();
+    CHECK(savedDates["started"] == "2026-10-01T08:00:00Z");
+    CHECK(savedDates["finished"] == "2026-10-01T10:30:12Z");
+    CHECK(LemReviewTest::persistedReport(administrator, sharedId)["payload"] == originalPayload);
+    qInfo() << "PASS: date-only correction auto-synced to the private draft with the original intact";
     const auto inherited = administrator.current()["photos"].toList();
     QString removedId;
     for (const auto &entry : inherited) {
@@ -1690,7 +1804,6 @@ int main(int argc, char **argv) {
     CHECK(administrator.current()["owner_id"] == administrator.user()["id"]);
     CHECK(!administrator.setCorrectionTimes("2026-11-16T12:00:00Z", "2026-11-16T10:00:00Z"));
     CHECK(!administrator.setCorrectionTimes("2026-11-16T09:00:00", "2026-11-16T10:00:00Z"));
-    CHECK(administrator.setCorrectionTimes("2026-10-01T09:00:00+01:00", "2026-10-01T11:30:12+01:00"));
     administrator.answer("FIN.03", "", "LOSE_CORRECTION_ACK");
     administrator.answer("EST.02", "Fabricante corrigido pelo administrador", "");
     administrator.answer("EST.03", "Modelo corrigido pelo administrador", "");

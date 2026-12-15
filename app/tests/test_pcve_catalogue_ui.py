@@ -269,14 +269,16 @@ def checks():
         QTest.qWait(100)
         assert not js("pcveEditDialog.opened")
 
-        # An unrelated edit must preserve a historical unit. Replacing the
-        # power explicitly records kVA and undoing it preserves the source.
-        legacy = dict(values["stations"][0], details={"power": "50", "power_unit": "kW"})
+        # A cached value keeps its number and gets the same unit label as a new station.
+        legacy = dict(values["stations"][0], details={"power": "50kW", "power_unit": "kW", "power_limit": "41,5 KW"})
         js("pcveEditDialog.begin(" + json.dumps(legacy) + ")")
-        assert js('pcveEditDialog.legacyPower && pcveEditDialog.originalValue("power") === ""')
-        js('pcveEditDialog.setField("model", "Âncora Field"); pcveEditDialog.setField("power", "60")')
+        assert js('pcveEditDialog.originalValue("power") === "50" && pcveEditDialog.originalValue("power_limit") === "41,5"')
+        assert js('win.pcveFields(pcveEditDialog.originalDetails).some(row => row.label === "Potência (kVA)" && row.value === "50")')
+        assert js('win.pcveValue("model", "DC 50 kW") === "DC 50 kW"')
+        assert js('win.pcveValue("power", 0) === "0"')
+        js('pcveEditDialog.setField("model", "Âncora Field"); pcveEditDialog.setField("power", "60 kW")')
         assert js('pcveEditDialog.edits.power === "60" && pcveEditDialog.edits.power_unit === "kVA"')
-        js('pcveEditDialog.setField("power", "")')
+        js('pcveEditDialog.setField("power", "50")')
         assert js('Object.keys(pcveEditDialog.edits).join() === "model"')
         js("pcveEditDialog.close()")
 
@@ -288,6 +290,13 @@ def checks():
         QTest.qWait(100)
         trigger("previewStationImportButton")
         assert previews == [("Parque", 1, {"external_id": "ID", "model": "Modelo", "extra.Zona operacional": "Zona operacional"})]
+        for power, operator in (("Potência (kVA)", "Current Operator"), ("Power (kVA)", "Operator"),
+                                ("POTENCIA (kVA)", "Operador atual"), ("Potência (kW)", "Operador")):
+            sheet = {"name": "Parque", "sample": [["ID", power, operator, "Morada", "Limitação de Potência (kW)"]]}
+            js("win.previewPcveSheet(" + json.dumps(sheet) + ")")
+            assert previews[-1] == ("Parque", 1, {"external_id": "ID", "power": power,
+                                                  "operator": operator, "address": "Morada",
+                                                  "power_limit": "Limitação de Potência (kW)"})
         assert not js("contractExcelPanel.visible && contractExcelPanel.matches")
         assert w.grabWindow().save(str(PREVIEW_DIR / "desktop-pcve-import.png"))
         trigger("confirmStationImportButton")

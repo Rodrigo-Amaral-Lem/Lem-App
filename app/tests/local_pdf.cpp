@@ -5,6 +5,7 @@
 #include "Lem.h"
 #include "TestSignature.h"
 #include "ReportPdf.h"
+#include "ReportBundle.h"
 #include "ReportNaming.h"
 #include "Checklist.h"
 #include <QGuiApplication>
@@ -153,12 +154,19 @@ int main(int argc, char **argv) {
     auto report = QJsonObject::fromVariantMap(client.current());
     auto snapshot = report["snapshot"].toObject();
     auto charger = snapshot["charger"].toObject();
-    charger["power"] = "94";
-    charger["power_unit"] = "kVA";
+    charger["power"] = "94 kW";
+    charger["power_unit"] = "kW";
     charger["power_limit"] = "94 kVA";
+    charger["extra.Power (kW)"] = "31,5 kW";
+    charger["extra.Power (kVA)"] = "72";
     charger["import_profile"] = "lem-stations-v1";
     snapshot["charger"] = charger;
     report["snapshot"] = snapshot;
+    const auto exported = ReportBundle::document(report)["snapshot"].toObject()["charger"].toObject();
+    CHECK(exported["power"] == "94" && exported["power_limit"] == "94" && exported["power_unit"] == "kVA");
+    CHECK(exported["extra.Power (kVA)"] == "72" && exported["extra.Power (kVA) · 2"] == "31,5");
+    CHECK(!exported.contains("extra.Power (kW)"));
+    CHECK(report["snapshot"].toObject()["charger"].toObject() == charger);
     QString presentationError;
     const auto presentation = ReportPdf::render(report, &presentationError);
     CHECK(presentationError.isEmpty() && presentation.startsWith("%PDF-"));

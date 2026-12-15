@@ -11,6 +11,7 @@
 #include "Checklist.h"
 #include "SafeStorage.h"
 #include "NetworkSecurity.h"
+#include "StationPower.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -289,7 +290,7 @@ void Lem::suspendContractSync(QString contractId, QString reason) {
         if (contractId.isEmpty() || report["contract_id"].toString() != contractId) continue;
         report["_contract_unavailable"] = reason;
         m_reports[id] = report;
-        m_syncConflicts.insert(id);
+        m_syncConflicts.insert(id, std::nullopt);
         if (m_current["id"].toString() == id) m_current = report;
     }
     persist();
@@ -369,6 +370,9 @@ void Lem::startSync(bool manual) {
         const auto report = i.value().toObject();
         const bool dirty = report["dirty"].toBool();
         const bool owned = report["owner_id"] == m_user["id"];
+        const auto rejectedEdit = m_syncConflicts.value(i.key());
+        if (rejectedEdit && report["_edit_seq"].toInteger() > *rejectedEdit)
+            m_syncConflicts.remove(i.key());
         const bool recheckIdentity = (manual || m_manualRestoredCorrections.contains(i.key())) &&
                                      retryableCorrectionIdentity(report);
         const bool recheckChecklist = pendingHistoricalCorrection(report) &&
@@ -380,7 +384,7 @@ void Lem::startSync(bool manual) {
             (manual || !m_syncConflicts.contains(i.key()));
         if ((report["_conflict"].toBool() && !recheckIdentity && !recheckOrder && !recheckChecklist && !recheckReceipt) ||
             report.contains("_contract_unavailable") || (dirty && !owned))
-            m_syncConflicts.insert(i.key());
+            m_syncConflicts.insert(i.key(), std::nullopt);
         if (owned && dirty && correctionAllowed(report) && !m_syncConflicts.contains(i.key()) &&
             (manual || !report["_defer_photo_sync"].toBool())) {
             const auto retryAt = report["_order_start_retry_at"].toInteger();
@@ -517,7 +521,12 @@ void Lem::syncFailed(int code, QString message) {
             saveEdits(r);
             persist();
         }
-        m_syncConflicts.insert(m_syncReport);
+        // A shorter note or replacement file can fix a validation failure.
+        // Compare with the sent snapshot, even if the user edited it in flight.
+        if (code == 413 || code == 422)
+            m_syncConflicts.insert(m_syncReport, m_syncEditSequence);
+        else
+            m_syncConflicts.insert(m_syncReport, std::nullopt);
         if (authenticated() && (code == 403 || code == 409))
             refreshOrders();
         m_syncState = "Envio precisa de atenção · dados locais conservados";
@@ -742,6 +751,7 @@ void Lem::syncNext(int index, QString notice) {
         if (!persist()) { m_syncing = false; emit changed(); return; }
         emit changed();
     }
+    m_syncEditSequence = r.value("_edit_seq").toInteger();
     m_syncState =
         "Report " + QString::number(index + 1) + " / " + QString::number(m_syncIds.size()) +
         " · verificar dados no servidor · " +
@@ -1038,13 +1048,25 @@ void Lem::syncPhotos(int index, QJsonObject r, int photoIndex) {
         if (deleted.contains(remote["id"]) && !explicitRemovals.contains(remote["id"]))
             legacyReplacementCheckpoints.insert(remote["checkpoint"].toString());
     }
+    // An edit before the first upload is a new attachment on the server.
+    // Only a remote predecessor requires priority over the deletion queue.
+    const auto remoteOriginal = [&remotePhotos](const QJsonArray &predecessors) {
+        if (predecessors.isEmpty()) return QString{};
+        for (const auto &entry : remotePhotos) {
+            const auto remoteId = entry.toObject().value("id");
+            if (predecessors.contains(remoteId)) return remoteId.toString();
+        }
+        return QString{};
+    };
     // A user may have removed queued evidence during another upload. Select
     // replacements only for photos still present in the latest local report.
     qsizetype replacementIndex = -1;
+    QString original;
     for (qsizetype i = photoIndex; i < photos.size(); ++i) {
         const auto photo = photos[i].toObject();
         if (photo["uploaded"].toBool() || !retained.contains(photo["id"].toString())) continue;
-        if (!photo["_replaces_photo_ids"].toArray().isEmpty()) {
+        original = remoteOriginal(photo["_replaces_photo_ids"].toArray());
+        if (!original.isEmpty()) {
             replacementIndex = i;
             break;
         }
@@ -1117,15 +1139,6 @@ void Lem::syncPhotos(int index, QJsonObject r, int photoIndex) {
         }
         QList<QPair<QString, QString>> fields{{"checkpoint", p["checkpoint"].toString()},
                                               {"base_revision", QString::number(r["revision"].toInt())}};
-        const auto predecessors = p["_replaces_photo_ids"].toArray();
-        QString original;
-        for (const auto &entry : remotePhotos) {
-            const auto remoteId = entry.toObject().value("id");
-            if (predecessors.contains(remoteId)) {
-                original = remoteId.toString();
-                break;
-            }
-        }
         QString digest;
         if (!original.isEmpty()) {
             QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -1241,6 +1254,7 @@ QJsonArray Lem::currentPcveRows(QJsonArray rows) {
             QString name = key.startsWith("extra.") ? key.mid(6) : key;
             if (obsolete.contains(name.replace('_', ' ').simplified().toLower())) details.remove(key);
         }
+        details = StationPower::normalized(details);
         if (details != previous) {
             row["details"] = details;
             rows[i] = row;

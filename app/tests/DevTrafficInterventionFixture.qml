@@ -14,6 +14,8 @@ ApplicationWindow {
     property alias interventionMode: jobs.mode
     property alias selectedJob: jobs.selectedId
     property alias presentation: planner.forecast
+    property alias localDrafts: source.localOrderDrafts
+    property alias orders: source.workOrders
     function exerciseSave(kind, catalogueFirst) {
         displayJobs = true
         source.interventions = []
@@ -37,6 +39,7 @@ ApplicationWindow {
         property var interventions: []
         property var users: []
         property var workOrders: []
+        property var localOrderDrafts: ({})
         property var stations: []
         signal interventionSaved(string id, bool ok, string text)
         function newOrderId() { return "qa-job" }

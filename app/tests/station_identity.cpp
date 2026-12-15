@@ -39,13 +39,16 @@ struct LemReviewTest {
 
     static bool cachedPcveFields() {
         const QJsonObject legacy{{"address", "MÝA Charging / Ação na Âncora"}, {"serial", "Ý001"},
+                                 {"extra.Limitação de potência (kW)", "0 kW"}, {"power", "70 kW"},
                                  {"location", "Local antigo"}, {"site_id", "Outro"},
                                  {"extra.Nome do local", "Legado"}, {"source", QJsonObject{{"Morada", "Antiga"}}}};
         const QJsonObject row{{"external_id", "ID-Ý01"}, {"details", legacy}};
         const auto cleaned = Lem::currentPcveRows(QJsonArray{row}).at(0).toObject();
         const auto details = cleaned["details"].toObject();
         CHECK(cleaned["external_id"] == "ID-Ý01" && details["serial"] == "Ý001");
-        CHECK(details["address"] == legacy["address"] && details.size() == 2);
+        CHECK(details["address"] == legacy["address"] && details.size() == 5);
+        CHECK(details["extra.Limitação de potência (kVA)"] == "0");
+        CHECK(details["power"] == "70" && details["power_unit"] == "kVA");
         return true;
     }
 
@@ -228,7 +231,7 @@ struct LemReviewTest {
         CHECK(c.m_stationReports["rows"].toArray().isEmpty());
         auto a=c.m_current["payload"].toObject()["answers"].toObject();
         CHECK(a["EST.02"].toObject()["value"]=="Exemplo");
-        CHECK(a["EST.03"].toObject()["value"]=="DC 60 kW");
+        CHECK(a["EST.03"].toObject()["value"]=="DC 60 kVA");
         CHECK(a["EST.04"].toObject()["value"]=="000012");
         c.answer("EST.02","Corrected maker","");
         CHECK(c.m_chargers[0].toObject()["details"].toObject()["manufacturer"]=="Exemplo");
@@ -245,7 +248,7 @@ struct LemReviewTest {
                 c.finish();
                 CHECK(c.m_current["status"] == "draft");
                 CHECK(c.message().contains(key + ": falta resposta"));
-                CHECK(c.m_chargers[0].toObject()["details"].toObject()["model"] == "DC 60 kW");
+                CHECK(c.m_chargers[0].toObject()["details"].toObject()["model"] == "DC 60 kVA");
             }
             c.answer(key, value, "");
         }

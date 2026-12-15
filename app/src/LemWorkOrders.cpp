@@ -298,10 +298,23 @@ bool Lem::independentIntervention(const QJsonObject &report) {
            !report["snapshot"].toObject()["intervention"].toObject().isEmpty();
 }
 
-bool Lem::canBindInterventionDraft(const QJsonObject &report) const {
-    return report["dirty"].toBool() && report["revision"].toInt() == 0 && report["owner_id"] == m_user["id"] &&
-           report["correction"].toObject().isEmpty() && independentIntervention(report) && !isOrderRecovery(report) &&
-           (!report["_conflict"].toBool() || report["_conflict_kind"] == "order_scope");
+bool Lem::canResumeInterventionDraft(const QJsonObject &report) const {
+    if (report["owner_id"] != m_user["id"] || !report["correction"].toObject().isEmpty() ||
+        report.contains("_deleted_source_id") || !independentIntervention(report) || isOrderRecovery(report))
+        return false;
+    if (report["revision"].toInt() == 0)
+        return report["dirty"].toBool() && (!report["_conflict"].toBool() || report["_conflict_kind"] == "order_scope");
+
+    // The first acknowledgement can arrive after the order listing. An
+    // already accepted individual draft remains editable under its own ID.
+    if (report["status"] != "draft" || report["_conflict"].toBool() || report["_visit_confirmation_pending"].toBool())
+        return false;
+    for (const auto &entry : m_contracts) {
+        const auto job = entry.toObject()["intervention"].toObject();
+        if (job["id"] == report["charger_id"])
+            return job["status"] != "closed" && (job["report_id"].toString().isEmpty() || job["report_id"] == report["id"]);
+    }
+    return false;
 }
 
 bool Lem::hasOtherClosedInterventionReport(const QJsonObject &report) const {
@@ -421,16 +434,22 @@ QString Lem::prepareOrderReport(QString orderId, QString itemId, QString request
             }
             for (auto it = m_reports.begin(); it != m_reports.end(); ++it) {
                 const auto r = it.value().toObject();
-                if (r["_order_item"] == itemId && r["charger_id"] == target && r["owner_id"] == m_user["id"] &&
-                    !r.contains("_deleted_source_id") &&
-                    (r["status"] == "draft" || r["dirty"].toBool())) return it.key();
+                if (r["_order_item"] != itemId || r["charger_id"] != target || r["owner_id"] != m_user["id"] ||
+                    r.contains("_deleted_source_id") || !r["correction"].toObject().isEmpty()) continue;
+                // A closure receipt can precede the order refresh. Only the
+                // confirmed visit can use this local closed report.
+                const bool confirmedClosure = item["state"] == "pending" && r["status"] == "closed" &&
+                                              r["work_item_id"] == itemId;
+                if (confirmedClosure || r["status"] == "draft" || r["dirty"].toBool()) return it.key();
             }
             // Opening this active visit is the technician's choice to continue
             // the same locally started job under the new order.
             if (item["state"] == "pending" && item["kind"] != "preventive") {
                 const auto id = m_localOrderDrafts.value(target).toMap().value("id").toString();
                 auto local = m_reports.value(id).toObject();
-                if (local["charger_id"] == target && canBindInterventionDraft(local)) {
+                if (local["charger_id"] == target && canResumeInterventionDraft(local)) {
+                    // Reopening a synchronized report must not change its server binding.
+                    if (local["revision"].toInt() > 0) return id;
                     local["_order_item"] = itemId;
                     local["_edit_seq"] = local["_edit_seq"].toDouble() + 1;
                     if (!checkpointReport(local, "Não foi possível associar o rascunho à visita. O rascunho foi conservado."))

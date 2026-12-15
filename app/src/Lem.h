@@ -14,6 +14,7 @@
 #include <QNetworkAccessManager>
 #include <QUrl>
 #include <functional>
+#include <optional>
 #include <QTimer>
 #include <QSet>
 #include <QFutureWatcher>
@@ -450,6 +451,7 @@ class Lem : public QObject {
     void takeCapture(QString key, bool video);
     bool m_cameraPending = false;
     using Failure = std::function<void(int, QString)>;
+    static QString serverMessage(const QString &error);
     using Callback = std::function<void(QByteArray)>;
     QNetworkReply *request(QString method, QString path, QByteArray body, Callback cb,
                  QString content = "application/json", Failure error = {}, bool restoring = false);
@@ -472,7 +474,7 @@ class Lem : public QObject {
     void scheduleSync(int delay = 8000);
     static void restoreOfflineReport(QJsonObject &report);
     static bool independentIntervention(const QJsonObject &report);
-    bool canBindInterventionDraft(const QJsonObject &report) const;
+    bool canResumeInterventionDraft(const QJsonObject &report) const;
     void startSync(bool manual);
     bool releasePhotoSync(QString reportId);
     void syncFailed(int code, QString message);
@@ -575,7 +577,11 @@ class Lem : public QObject {
     QString m_syncReport;
     QStringList m_syncIds;
     QTimer m_autoSync;
-    QSet<QString> m_syncConflicts, m_downloads;
+    qint64 m_syncEditSequence = 0;
+    // Validation refusals block only the rejected edit. Other conflicts require
+    // explicit resolution or a fresh server check, regardless of local changes.
+    QHash<QString, std::optional<qint64>> m_syncConflicts;
+    QSet<QString> m_downloads;
     QSet<QString> m_manualRestoredCorrections;
     QJsonObject m_catalogueTimes;
     qint64 m_photoBytes = 0;

@@ -3,15 +3,6 @@
 #include <QFile>
 #include <QJsonDocument>
 
-namespace {
-QString serverMessage(QString error) {
-    // Multipart errors can append the transport description after the JSON body.
-    const auto body = error.left(error.lastIndexOf('}') + 1).toUtf8();
-    const auto detail = QJsonDocument::fromJson(body).object()["detail"].toString();
-    return detail.isEmpty() ? QStringLiteral("Verifique os campos e a ligação ao servidor.") : detail;
-}
-}
-
 QVariantList Lem::contracts() const {
     QVariantList rows;
     for (const auto &entry : m_contracts)

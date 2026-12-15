@@ -3,6 +3,7 @@
 #include "ReportPdf.h"
 #include "ReportNaming.h"
 #include "SafeStorage.h"
+#include "StationPower.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -11,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSaveFile>
 #include <QTemporaryFile>
@@ -89,6 +91,13 @@ inline QJsonObject document(const QJsonObject &report) {
     for (const auto key : {"id", "charger_id", "station_id", "contract_id", "work_item_id", "owner_id", "revision", "status", "started", "finished",
                            "updated", "technician", "payload", "template", "snapshot", "presentation", "correction"})
         if (report.contains(key)) doc[key] = report[key];
+    // Export historical power labels consistently with the PDF without rewriting
+    // the saved answers, the original station snapshot or the report revision.
+    auto snapshot = doc["snapshot"].toObject();
+    if (snapshot.value("charger").isObject()) {
+        snapshot["charger"] = StationPower::normalized(snapshot.value("charger").toObject());
+        doc["snapshot"] = snapshot;
+    }
     // Before the first server response these links live in the local visit and
     // charger snapshot. A server-supplied null still describes an unbound report.
     if (!doc.contains("work_item_id"))

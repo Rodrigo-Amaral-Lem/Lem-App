@@ -328,6 +328,7 @@ ApplicationWindow {
     property bool reportNetworkActivity: lem.busy || lem.syncing || lem.refreshing || !!lem.currentReportDownloadingPhotos
 
     property bool compact: width <= 640 || (androidCamera && height <= 480)
+    readonly property bool shortReport: page === "report" && androidCamera && height <= 420
     property real touchHeight: (androidCamera || compact) ? 48 : 44
     property bool androidCamera: Qt.platform.os === "android"
     // Android page chrome responds only to deliberate vertical page movement.
@@ -1814,7 +1815,7 @@ ApplicationWindow {
         },
         {
             key: "power",
-            label: "Potência"
+            label: "Potência (kVA)"
         },
         {
             key: "power_limit",
@@ -1834,13 +1835,9 @@ ApplicationWindow {
     }
     function previewDetails(record) {
         const details = record.details || {};
-        const source = details.source || {};
-        const rows = Object.keys(source).length
-            ? Object.keys(source).filter(k => k !== "Station ID" && !["operador", "operador atual", "operator", "current operator"].includes(k.trim().toLowerCase()))
-                .map(k => ({label: k, value: lem.connectorText(String(source[k] === null ? "" : source[k]))}))
-            : Object.keys(details).filter(k => k !== "source").map(k => ({label: (fields.find(f => f.key === k) || {}).label || k, value: lem.connectorText(String(details[k] === null ? "" : details[k]))}));
-        if (Object.keys(source).length && details.operator !== undefined)
-            rows.unshift({label: "Operador atual", value: details.operator});
+        // The source cells can include ignored columns or an overridden operator.
+        // Keep mapped empty cells visible because they can clear an existing value.
+        const rows = pcveFields(details, true);
         if (record.contract_notes !== undefined) rows.push({label: "Notas", value: record.contract_notes});
         return rows;
     }
@@ -1848,26 +1845,36 @@ ApplicationWindow {
         const entries = lem.stationConnectorEntries(value);
         return entries.length ? entries.join("; ") : String(value);
     }
-    function pcveFields(details) {
+    function pcveValue(key, value) {
+        const text = value == null ? "" : String(value);
+        // Older caches and immutable snapshots can carry the unit inside the value.
+        // Both power fields now show kVA in their labels, with the original number.
+        if (key === "power" || key === "power_limit")
+            return text.replace(/(\d)(?:\s*k(?:w|va))+\s*$/i, "$1");
+        return text;
+    }
+    function pcveFields(details, preview = false) {
         const rows = [];
         for (const field of fields) {
             const value = details[field.key];
-            if (field.key === "external_id" || value === undefined || value === null || String(value).trim() === "")
+            if (field.key === "external_id" || value === undefined || value === null || (!preview && String(value).trim() === ""))
                 continue;
-            const label = field.key === "power" ? "Potência (" + (details.power_unit || "kVA") + ")" : field.label;
-            rows.push({label: label, value: field.key === "connectors" ? pcveConnectorText(value) : lem.connectorText(String(value))});
+            let text = pcveValue(field.key, value);
+            if (field.key === "connectors")
+                text = preview ? lem.connectorText(text) : pcveConnectorText(value);
+            rows.push({label: field.label, value: text});
         }
         for (const key of Object.keys(details)) {
             const value = details[key];
-            if (key.startsWith("extra.") && !obsoletePcveField(key) && value != null && String(value).trim() !== "")
-                rows.push({label: key.slice(6), value: String(value)});
+            if (key.startsWith("extra.") && !obsoletePcveField(key) && value != null && (preview || String(value).trim() !== ""))
+                rows.push({label: "Campo adicional · " + key.slice(6), value: String(value)});
         }
         return rows;
     }
     function pcveEditFields(details) {
-        return fields.filter(field => field.key !== "external_id")
-            .map(field => field.key === "power" ? {key: "power", label: "Potência (kVA)"} : field).concat(
-            Object.keys(details).filter(key => key.startsWith("extra.") && !obsoletePcveField(key)).map(key => ({key: key, label: key.slice(6)})));
+        const extras = Object.keys(details).filter(key => key.startsWith("extra.") && !obsoletePcveField(key));
+        return fields.filter(field => field.key !== "external_id").concat(
+            extras.map(key => ({key: key, label: "Campo adicional · " + key.slice(6)})));
     }
     function previewPcveSheet(sheet) {
         const recommended = sheet.recommended_mapping;
@@ -1881,13 +1888,16 @@ ApplicationWindow {
             "id": "external_id", "identificador": "external_id", "id de pcve": "external_id",
             "id do carregador": "external_id", "série": "serial", "nº(s) série": "serial",
             "station id": "external_id", "id do pcve": "external_id",
-            "operador": "operator", "operador atual": "operator", "cpe": "cpe", "fornecimento": "energy_supply", "tomadas": "connectors", "notas": "contract_notes"
+            "operador": "operator", "operador atual": "operator", "current operator": "operator",
+            "potência": "power", "potencia": "power", "potencia (kva)": "power", "power (kva)": "power",
+            "power limit (kva)": "power_limit", "limitacao de potencia (kva)": "power_limit",
+            "cpe": "cpe", "fornecimento": "energy_supply", "tomadas": "connectors", "notas": "contract_notes"
         };
         for (const raw of headers) {
             const header = raw.trim();
             if (!header || obsoletePcveField(header))
                 continue;
-            const lower = header.toLowerCase();
+            const lower = header.toLowerCase().replace(/\s+/g, " ").replace(/\s*\(\s*k(?:w|va)\s*\)$/, " (kva)");
             const field = fields.find(entry => entry.key === lower || entry.label.toLowerCase() === lower);
             const key = Object.prototype.hasOwnProperty.call(aliases, lower) ? aliases[lower] : (field || {}).key;
             if (key === "external_id" && columns.external_id) continue;
@@ -1964,6 +1974,7 @@ ApplicationWindow {
                     Accessible.name: "Logótipo Lem"
                 }
                 UiLabel {
+                    visible: !win.shortReport
                     text: "Lem"
                     color: win.ink
                     font.bold: true
@@ -1971,7 +1982,35 @@ ApplicationWindow {
                     Layout.leftMargin: win.compact ? 4 : 12
                 }
                 Item {
+                    visible: !win.shortReport
                     Layout.fillWidth: true
+                }
+                // In landscape the fixed report details can cover the entire
+                // gesture area. Keep identity and save status in the toolbar.
+                ColumnLayout {
+                    visible: win.shortReport
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: 6
+                    spacing: 0
+                    UiLabel {
+                        objectName: "compactReportTitle"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: (win.editing ? "" : "Só leitura · ") + reportTitle.text
+                              + (lem.sections[win.selectedSection] ? " · " + lem.sections[win.selectedSection].title : "")
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                    UiLabel {
+                        objectName: "compactReportState"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: reportSaveState.text
+                        font.pixelSize: 14
+                        color: lem.localSaveError ? win.danger : win.mutedInk
+                        elide: Text.ElideRight
+                    }
                 }
                 UiButton {
                     implicitHeight: win.touchHeight
@@ -2530,9 +2569,23 @@ ApplicationWindow {
         id: reportMenu
         objectName: "reportMenu"
         heading: "Opções do report"
-        contextLabel: (win.reportData.identifier || "")
+        contextLabel: win.shortReport ? "" : (win.reportData.identifier || "")
         panelWidth: win.width > 640 ? 640 : win.width
         columns: win.width > 640 ? 2 : 1
+        ActionGroup {
+            visible: win.shortReport
+            heading: "Report"
+            UiLabel {
+                objectName: "compactReportDetails"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                padding: 6
+                text: [reportTitle.text, win.reportData.identifier, reportOwner.text, reportSaveState.text,
+                       compactReportNotice.text]
+                      .filter(line => !!line).join("\n")
+                wrapMode: Text.Wrap
+            }
+        }
         ActionGroup {
             heading: "Consultar"
             SheetAction {
@@ -3126,7 +3179,12 @@ ApplicationWindow {
                         model: win.fields
                         UiLabel {
                             required property var modelData
-                            text: modelData.label + ": " + (win.reportData.snapshot ? lem.connectorText(String(win.reportData.snapshot.charger[modelData.key] || "—")) + ((modelData.key === "power" && win.reportData.snapshot.charger.power_unit) ? " " + win.reportData.snapshot.charger.power_unit : "") : "")
+                            text: {
+                                const charger = (win.reportData.snapshot || {}).charger || {};
+                                const value = win.pcveValue(modelData.key, charger[modelData.key]);
+                                const displayed = modelData.key === "connectors" ? lem.connectorText(value) : value;
+                                return modelData.label + ": " + (displayed || "—");
+                            }
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                         }
@@ -4006,8 +4064,6 @@ ApplicationWindow {
         property var originalDetails: ({})
         property var originalConnectors: []
         property var connectors: []
-        readonly property bool legacyPower: !!originalDetails.power_unit &&
-            String(originalDetails.power_unit).trim().toLowerCase() !== "kva"
         property var edits: ({})
         property bool attempted: false
         readonly property var editResult: lem.stationEditResult || ({})
@@ -4035,16 +4091,15 @@ ApplicationWindow {
             open();
         }
         function originalValue(key) {
-            if (key === "power" && legacyPower) return "";
-            const value = originalDetails[key];
-            return value == null ? "" : String(value);
+            return win.pcveValue(key, originalDetails[key]);
         }
         function setField(key, value) {
             const next = Object.assign({}, edits);
-            if (value.trim() === originalValue(key).trim())
+            const normalized = win.pcveValue(key, value);
+            if (normalized.trim() === originalValue(key).trim())
                 delete next[key];
             else
-                next[key] = value;
+                next[key] = normalized;
             if (key === "power") {
                 if (next.power && originalDetails.power_unit !== "kVA") next.power_unit = "kVA";
                 else delete next.power_unit;
@@ -4106,12 +4161,6 @@ ApplicationWindow {
                                 selectByMouse: true
                                 Layout.fillWidth: true
                                 onTextEdited: pcveEditDialog.setField(parent.modelData.key, text)
-                            }
-                            UiLabel {
-                                visible: parent.modelData.key === "power" && pcveEditDialog.legacyPower
-                                text: "Valor anterior: " + pcveEditDialog.originalDetails.power + " " + pcveEditDialog.originalDetails.power_unit
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
                             }
                             ColumnLayout {
                                 visible: parent.modelData.key === "connectors"
@@ -6556,9 +6605,11 @@ ApplicationWindow {
                 id: reportChrome
                 objectName: "reportChrome"
                 ColumnLayout {
+                    visible: !win.shortReport
                     Layout.fillWidth: true
                     spacing: 2
                     UiLabel {
+                        id: reportTitle
                         text: {
                             const snapshot = win.reportData.snapshot
                             if (!snapshot) return "A abrir report…"
@@ -6580,14 +6631,35 @@ ApplicationWindow {
                         Layout.minimumWidth: 0
                     }
                     UiLabel {
+                        id: reportSaveState
                         objectName: "reportSaveState"
-                        text: (win.reportData.status === "closed" ? "Concluído" : "Rascunho") + " • " + (lem.localSaveError ? "Erro ao guardar · mantenha a app aberta" : lem.saving ? "A guardar no dispositivo…" : win.reportData._contract_unavailable ? "Sincronização suspensa · contrato em eliminação" : win.reportData.dirty ? "Guardado no dispositivo · por sincronizar" : "Sincronizado") + " • " + win.totalAnswered() + "/" + win.totalItems() + " respostas"
+                        readonly property string reportStatus: win.reportData.status === "closed" ? "Concluído" : "Rascunho"
+                        readonly property string pendingStatus: "Guardado no dispositivo · por sincronizar"
+                        readonly property string progressText: win.totalAnswered() + "/" + win.totalItems() + " respostas"
+                        readonly property string saveStatus: {
+                            if (lem.localSaveError) return "Erro ao guardar · mantenha a app aberta"
+                            if (lem.saving) return "A guardar no dispositivo…"
+                            if (win.reportData._contract_unavailable) return "Sincronização suspensa · contrato em eliminação"
+                            return win.reportData.dirty ? pendingStatus : "Sincronizado"
+                        }
+                        text: reportStatus + " • " + saveStatus + " • " + progressText
+                        // Reserve the wrapped pending line so a sync cannot move a touch target.
+                        Layout.minimumHeight: win.androidCamera && win.editing ? pendingSize.implicitHeight : 0
+                        UiLabel {
+                            id: pendingSize
+                            visible: false
+                            width: reportSaveState.width
+                            font: reportSaveState.font
+                            wrapMode: Text.Wrap
+                            text: reportSaveState.reportStatus + " • " + reportSaveState.pendingStatus + " • " + reportSaveState.progressText
+                        }
                         font.pixelSize: 14
                         color: win.mutedInk
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true
                     }
                     UiLabel {
+                        id: correctionNotice
                         objectName: "correctionNotice"
                         visible: win.correctingReport
                         text: win.reportData.status === "closed" ? "Correção por confirmar no servidor. O original continua disponível até à substituição." : "Cópia de correção: pode editar respostas, observações e evidências. Para alterar as datas, use «Editar início e fim» no menu do report. O original mantém-se disponível."
@@ -6606,6 +6678,7 @@ ApplicationWindow {
                 }
                 Rectangle {
                     objectName: "reportCompletionMeter"
+                    visible: !win.shortReport
                     Layout.fillWidth: true
                     Layout.preferredHeight: 3
                     radius: 1.5
@@ -6786,6 +6859,44 @@ ApplicationWindow {
                 objectName: "reportScroll"
                 anchors.fill: parent
                 contentWidth: width
+                // The Android keyboard can cover the report without resizing the window.
+                // Keep enough scroll range to reveal even the last answer in a group.
+                property Item focusedEditor: null
+                readonly property real keyboardOverlap: {
+                    const keyboard = Qt.inputMethod.keyboardRectangle
+                    if (!win.androidCamera || !Qt.inputMethod.visible || keyboard.height <= 0)
+                        return 0
+                    const top = mapFromItem(null, 0, keyboard.y).y
+                    return Math.max(0, Math.min(height, height - top))
+                }
+                // Some Android keyboards initially pan the window and report an empty
+                // rectangle. Bring the editor into the upper half before the pan starts.
+                readonly property real editorBottom: keyboardOverlap > 0
+                    ? height - Math.max(keyboardOverlap, win.pageBottomInset) : height / 2
+                bottomMargin: win.androidCamera && Qt.inputMethod.visible && focusedEditor && focusedEditor.activeFocus
+                    ? height - editorBottom : 0
+                function revealEditor(bottom) {
+                    const field = focusedEditor
+                    if (!win.androidCamera || win.page !== "report" || !field || !field.activeFocus || !field.visible)
+                        return
+                    const top = win.pageTopInset * win.chromeProgress
+                    const y = field.mapToItem(reportScroll, 0, 0).y
+                    // Long notes can exceed the remaining screen. Follow the caret in that case.
+                    const fits = field.height + 16 <= bottom - top
+                    const start = fits ? y : y + field.cursorRectangle.y
+                    const end = start + (fits ? field.height : field.cursorRectangle.height)
+                    if (bottom - top < end - start + 16)
+                        win.chromeReveal = 0
+                    if (end > bottom - 8)
+                        contentY += end - bottom + 8
+                    else if (start < top + 8 && bottom - top >= end - start + 16)
+                        contentY -= top + 8 - start
+                    returnToBounds()
+                }
+                function showEditor() {
+                    revealEditor(editorBottom)
+                }
+                onEditorBottomChanged: if (Qt.inputMethod.visible) Qt.callLater(showEditor)
                 // Bound to the actual final question, not a container's inferred extent.
                 contentHeight: {
                     const panel = sectionPanels.count > win.selectedSection ? sectionPanels.itemAt(win.selectedSection) : null;
@@ -6808,6 +6919,17 @@ ApplicationWindow {
                         Layout.preferredHeight: Math.max(0, win.pageTopInset - parent.spacing)
                     }
                     UiLabel {
+                        id: compactReportNotice
+                        visible: win.shortReport && !!text
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: [win.correctingReport ? correctionNotice.text : "", win.reportData._contract_unavailable]
+                              .filter(line => !!line).join("\n")
+                        color: win.reportData._contract_unavailable ? "#9a5900" : win.mutedInk
+                    }
+                    UiLabel {
+                        id: reportOwner
+                        visible: !win.shortReport
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: "Proprietário: " + (win.reportData.technician || (win.reportData.owner_id === lem.user.id ? lem.user.name : win.reportData.owner_id || "—")) + (win.editing ? " · pode editar" : " · só leitura")
@@ -6879,11 +7001,13 @@ ApplicationWindow {
                     UiButton {
                         objectName: "downloadAllReportPhotosButton"
                         Layout.fillWidth: true
-                        visible: win.reportData.revision > 0 || (win.reportData.photos || []).some(p => p.uploaded)
+                        // The first acknowledgement enables this action without shifting the questions below it.
+                        readonly property bool canDownload: win.reportData.revision > 0 || (win.reportData.photos || []).some(p => p.uploaded)
+                        visible: !win.shortReport && (canDownload || (win.androidCamera && win.editing))
 
                         text: lem.downloadingPhotos ? "A descarregar evidências…" : "Descarregar evidências"
                         Accessible.name: "Descarregar todas as evidências deste report do servidor"
-                        enabled: !lem.busy && !lem.downloadingPhotos
+                        enabled: canDownload && !lem.busy && !lem.downloadingPhotos
                         onClicked: win.openPhotoDownloads()
                     }
                     Repeater {
@@ -6912,6 +7036,7 @@ ApplicationWindow {
                                     width: sectionLoader.width
                                     spacing: 8
                                     UiLabel {
+                                        visible: !win.shortReport
                                         text: sectionCard.modelData.title
                                         font.pixelSize: 19
                                         font.bold: true
@@ -7076,6 +7201,10 @@ ApplicationWindow {
                                                 UiTextField {
                                                     id: valueField
                                                     objectName: "value_" + itemCard.modelData.id
+                                                    onActiveFocusChanged: if (activeFocus && win.androidCamera) {
+                                                        reportScroll.focusedEditor = valueField;
+                                                        Qt.callLater(reportScroll.showEditor);
+                                                    }
                                                     visible: win.editing && itemCard.modelData.kind === "text"
                                                     Layout.fillWidth: true
                                                     // NA is a selected state, never partially editable text.
@@ -7214,6 +7343,8 @@ ApplicationWindow {
                                                     enabled: !lem.busy
                                                     selectByMouse: true
                                                     Accessible.name: itemCard.modelData.id + ", observações"
+                                                    onCursorRectangleChanged: if (activeFocus && win.androidCamera)
+                                                        Qt.callLater(reportScroll.showEditor)
                                                     onTextChanged: if (activeFocus)
                                                         lem.answer(itemCard.modelData.id, win.answerFor(itemCard.modelData.id).value || "", text, true)
                                                     onActiveFocusChanged: if (activeFocus) {
@@ -7221,6 +7352,11 @@ ApplicationWindow {
                                                         // observations (e.g. MAN.18 OK) would otherwise hide and lose focus.
                                                         itemCard.noteExpanded = true;
                                                         lem.beginNotesEdit(itemCard.modelData.id);
+                                                        if (win.androidCamera) {
+                                                            reportScroll.focusedEditor = notes;
+                                                            Qt.callLater(reportScroll.showEditor);
+                                                            return;
+                                                        }
                                                         Qt.callLater(function () {
                                                             const y = notes.mapToItem(reportBody, 0, 0).y;
                                                             if (y + notes.height > reportScroll.contentY + reportScroll.height)

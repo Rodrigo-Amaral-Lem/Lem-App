@@ -216,12 +216,19 @@ ScrollView {
         rows.splice(index + step, 0, rows.splice(index, 1)[0])
         targets = rows
     }
+    // A closure receipt identifies the visit even before its order refreshes.
+    // A local closure waiting for upload does not resolve a visit.
+    function confirmedClosure(item) {
+        const report = (controller.localOrderDrafts || {})[item.id]
+        return !!report && report.item === item.id && report.synced && report.closed
+    }
     function result(order) {
         if (order.cancelled_at) return "Cancelada"
-        const done = order.items.filter(i => i.state !== "pending").length
-        const state = order.completed ? "Concluída" : !order.started ? "Agendada" :
-                      order.due < controller.planningDay ? "Em atraso" : "Em curso"
         const count = order.items.length
+        const done = order.items.filter(item => item.state !== "pending" || confirmedClosure(item)).length
+        const state = order.completed ? "Concluída" : !order.started ? "Agendada" :
+                      count > 0 && done === count ? "A aguardar atualização" :
+                      order.due < controller.planningDay ? "Em atraso" : "Em curso"
         return state + " · " + done + " de " + count + (count === 1 ? " intervenção" : " intervenções")
     }
     function dates(order) {
@@ -484,7 +491,7 @@ ScrollView {
                                 && modelData.drafts.length === 0 ? drafts[modelData.target] : null
                             return drafts[modelData.id] || unbound || null
                         }
-                        readonly property bool localRecovery: !!localDraft && localDraft.item === modelData.id &&
+                        readonly property bool localRecovery: !!localDraft && !localDraft.synced && localDraft.item === modelData.id &&
                             (modelData.state === "closed" || modelData.state === "invalid" ||
                                 (modelData.state === "pending" && !modelData.available) || !!peerDraft) &&
                             localDraft.id !== modelData.report_id &&
@@ -502,6 +509,8 @@ ScrollView {
                                 if (item.state === "invalid") return "Inválida · " + item.note
                                 if (item.state === "closed") return item.report_removed ? "Relatório removido" : "Relatório fechado"
                                 if (taskRow.peerOnly) return "Em preenchimento · " + (taskRow.peerDraft.owner_name || "outro técnico")
+                                if (taskRow.localDraft && taskRow.localDraft.synced)
+                                    return taskRow.localDraft.closed ? "Relatório fechado" : "Em preenchimento"
                                 if (taskRow.localDraft) return taskRow.localDraft.closed ? "Fechado · por sincronizar" : "Em preenchimento · por sincronizar"
                                 return item.drafts.length ? "Em preenchimento" : "Por fazer"
                             } }
@@ -533,6 +542,7 @@ ScrollView {
                                     (taskRow.modelData.available || taskRow.modelData.drafts.length > 0) && !controller.busy
                                 text: taskRow.modelData.state === "closed" ? (taskRow.localRecovery ? "Consultar relatório do servidor" : "Consultar relatório") :
                                     taskRow.peerOnly ? "Consultar rascunho · " + (taskRow.peerDraft.owner_name || "outro técnico") :
+                                    taskRow.localDraft && taskRow.localDraft.closed ? "Consultar relatório" :
                                     !taskRow.modelData.available ? "Consultar rascunho" : "Abrir intervenção"
                                 onClicked: {
                                     const rid = controller.prepareOrderReport(detail.order.id, taskRow.modelData.id)
@@ -564,7 +574,19 @@ ScrollView {
                                     Accessible.expanded: showing
                                     onClicked: page.expanded = showing ? "" : taskRow.modelData.id
                                 }
-                                TaskButton { subtle: true; Layout.fillWidth: true; visible: !page.admin && taskRow.modelData.state === "pending" && detail.order.started; enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder; text: "Assinalar impedimento"; onClicked: { page.invalidNote = ""; page.invalidId = taskRow.modelData.id; reason.forceActiveFocus(); } }
+                                TaskButton {
+                                    subtle: true
+                                    Layout.fillWidth: true
+                                    visible: !page.admin && taskRow.modelData.state === "pending" &&
+                                             detail.order.started && !page.confirmedClosure(taskRow.modelData)
+                                    enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder
+                                    text: "Assinalar impedimento"
+                                    onClicked: {
+                                        page.invalidNote = ""
+                                        page.invalidId = taskRow.modelData.id
+                                        reason.forceActiveFocus()
+                                    }
+                                }
                             }
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.Wrap; visible: page.expanded === taskRow.modelData.id

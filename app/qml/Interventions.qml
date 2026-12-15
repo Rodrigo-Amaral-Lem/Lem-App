@@ -41,6 +41,17 @@ ScrollView {
     readonly property var team: [{id: "", name: "Sem atribuição individual"}].concat(
         (controller.users || []).filter(u => u.role === "tech"))
     readonly property var order: orderForJob(job)
+    readonly property var plannedReports: {
+        const drafts = controller.localOrderDrafts || {}
+        const reports = {}
+        // Only a pending visit can supply the current request's draft.
+        for (const order of controller.workOrders || []) {
+            if (order.cancelled_at) continue
+            for (const item of order.items)
+                if (item.state === "pending" && drafts[item.id]) reports[item.target] = drafts[item.id]
+        }
+        return reports
+    }
     readonly property string heading: mode === "contracts" ? "Contratos de corretivas" :
         mode === "import" ? (editingContract ? "Editar contrato de corretivas" : "Criar contrato de corretivas") :
         mode === "pick" ? "Escolher PCVE" :
@@ -50,7 +61,10 @@ ScrollView {
     contentWidth: availableWidth
     onModeChanged: {
         contentItem.contentY = 0
-        if (mode === "detail" && admin && controller.authenticated) controller.loadUsers()
+        if (mode === "detail") {
+            share.technicianId = share.assignedId
+            if (admin && controller.authenticated) controller.loadUsers()
+        }
     }
     onJobChanged: {
         if (mode === "saved" && job) mode = "detail"
@@ -109,9 +123,17 @@ ScrollView {
         mode = "pick"
         if (controller.authenticated) controller.refreshStations()
     }
+    function localReport(record) {
+        if (!record) return null
+        const draft = plannedReports[record.id] || (controller.localOrderDrafts || {})[record.id]
+        return draft && (!record.report_id || record.report_id === draft.id) ? draft : null
+    }
     function jobStatus(record) {
         if (record.status === "closed") return "Relatório fechado"
-        if (record.report_id) return "Rascunho"
+        const draft = localReport(record)
+        if (draft && draft.closed) return draft.synced ? "Relatório fechado" : "Fechado · por sincronizar"
+        if (draft && !draft.synced) return "Rascunho · por sincronizar"
+        if (draft || record.report_id) return "Rascunho"
         return "Por fazer"
     }
     function begin(row) {
@@ -122,7 +144,7 @@ ScrollView {
         coverageReady = !corrective || !admin
         coverage = []
         notes.clear()
-        assignee.currentIndex = 0
+        assignee.technicianId = ""
         message = ""
         if (admin) controller.loadUsers()
         if (corrective && admin) controller.loadCorrectiveContracts(row.id)
@@ -144,7 +166,7 @@ ScrollView {
         const body = {kind: kind, station_id: station.id}
         if (corrective) body.contract_id = null
         if (admin) {
-            body.technician = (team[assignee.currentIndex] || {}).id || null
+            body.technician = assignee.technicianId || null
             if (corrective) {
                 body.notes = notes.text
                 body.contract_id = (coverage[contractChoice.currentIndex] || {}).id || null
@@ -194,6 +216,22 @@ ScrollView {
         title: "Selecionar a folha de IDs"
         nameFilters: ["Folhas Excel (*.xlsx)"]
         onAccepted: page.workbook = selectedFile
+    }
+    component TechnicianChoice: ComboBox {
+        // The users list can arrive after the job or change order on refresh.
+        // Only a deliberate choice of the empty ID can remove an assignment.
+        property string technicianId: ""
+        readonly property bool available: currentIndex >= 0 && currentValue === technicianId
+        visible: page.admin
+        enabled: !page.controller.busy && !page.saving
+        implicitHeight: 48
+        Layout.fillWidth: true
+        model: page.team
+        textRole: "name"
+        valueRole: "id"
+        currentValue: technicianId
+        displayText: available ? currentText : "Técnico indisponível na lista"
+        onActivated: index => technicianId = valueAt(index)
     }
     component Line: Label {
         Layout.fillWidth: true
@@ -356,14 +394,15 @@ ScrollView {
             Line { visible: page.corrective && !!page.coverage[contractChoice.currentIndex]; text: visible ? page.dateRange(page.coverage[contractChoice.currentIndex]) : "" }
             TaskButton { text: "Recarregar contratos"; visible: page.corrective && !page.coverageReady; onClicked: page.controller.loadCorrectiveContracts(page.station.id) }
             Line { visible: page.admin; text: "Técnico responsável"; font.bold: true; Layout.topMargin: 8 }
-            ComboBox { id: assignee; visible: page.admin; implicitHeight: 48; Layout.fillWidth: true; model: page.team; textRole: "name"; Accessible.name: "Técnico" }
+            TechnicianChoice { id: assignee; objectName: "newTechnician"; Accessible.name: "Técnico" }
             Line { visible: page.corrective && page.admin; text: "Notas para o técnico" }
             TextArea { id: notes; visible: page.corrective && page.admin; Layout.fillWidth: true; placeholderText: "Instruções para esta corretiva"; wrapMode: TextEdit.Wrap; selectByMouse: true }
             TaskButton {
                 primary: true
                 objectName: "createIntervention"
                 text: page.corrective ? "Criar corretiva" : "Criar comissionamento"
-                enabled: page.coverageReady && !page.saving && page.controller.authenticated && notes.length <= 32767
+                enabled: page.coverageReady && !page.saving && page.controller.authenticated &&
+                         (!page.admin || assignee.available) && notes.length <= 32767
                 onClicked: page.submit()
             }
         }
@@ -385,8 +424,10 @@ ScrollView {
             TaskButton {
                 objectName: "openJob"
                 primary: true
-                text: page.order ? "Abrir ordem " + page.order.code : (page.job || {}).status === "closed" ? "Abrir relatório" :
-                      (page.job || {}).report_id ? "Abrir rascunho" : "Abrir ou criar rascunho"
+                readonly property var local: page.localReport(page.job)
+                text: page.order ? "Abrir ordem " + page.order.code :
+                      (page.job || {}).status === "closed" || (local && local.closed) ? "Abrir relatório" :
+                      (page.job || {}).report_id || local ? "Abrir rascunho" : "Abrir ou criar rascunho"
                 enabled: !page.controller.busy && !page.saving && (page.order || !(page.job || {}).order_only)
                 onClicked: {
                     if (page.order) { page.openOrder(page.order.id); return }
@@ -401,16 +442,12 @@ ScrollView {
                 onClicked: { page.controller.selectContract(page.selectedId); page.openNotes(page.selectedId, page.job.external_id) }
             }
             Line { visible: page.admin; text: "Técnico responsável"; font.bold: true; Layout.topMargin: 8 }
-            ComboBox {
+            TechnicianChoice {
                 id: share
-                visible: page.admin
-                enabled: !page.controller.busy && !page.saving
-                implicitHeight: 48
-                Layout.fillWidth: true
-                model: page.team
-                textRole: "name"
+                objectName: "assignedTechnician"
+                readonly property string assignedId: (page.job || {}).technician || ""
+                onAssignedIdChanged: technicianId = assignedId
                 Accessible.name: "Partilhar com técnico"
-                currentIndex: Math.max(0, page.team.findIndex(u => u.id === ((page.job || {}).technician || "")))
             }
             Line {
                 visible: changeAssignee.movesDraft
@@ -418,7 +455,8 @@ ScrollView {
             }
             TaskButton {
                 id: changeAssignee
-                readonly property var technician: page.team[share.currentIndex] || null
+                objectName: "saveAssignment"
+                readonly property var technician: share.available ? page.team[share.currentIndex] : null
                 readonly property bool changesTechnician: !!page.job && !!technician &&
                     technician.id !== (page.job.technician || "")
                 readonly property bool movesDraft: page.admin && changesTechnician && !!technician.id && !!page.job.handoff

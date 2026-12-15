@@ -151,6 +151,111 @@ def check_page(name, panel_names):
     print("PASS:", name, "direction, animation, fixed header and always-visible top")
 
 
+def check_report_editor():
+    original = copy.deepcopy(values["current"])
+    js("androidCamera=true; showFeedback=false; sectionPositions=({}); selectSection(0)")
+    w.resize(384, 756)
+    QTest.qWait(180)
+    download = find_visual(w.contentItem(), "downloadAllReportPhotosButton")
+    question = find_visual(w.contentItem(), "checkpoint_SEG.01")
+    positions = []
+    states = [(0, True, False), (1, False, False), (1, True, True),
+              (1, True, False), (2, False, False)]
+    for revision, dirty, saving in states:
+        values["current"].update(revision=revision, dirty=dirty)
+        values["saving"] = saving
+        lem.changed.emit()
+        QTest.qWait(100)
+        positions.append(question.mapToScene(QPoint(0, 0)).y())
+        assert (download.isVisible() and download.isEnabled()) == (revision > 0)
+    assert max(positions) - min(positions) < 1, positions
+
+    pointer_click("toggleNotes_SEG.01")
+    notes = find_visual(w.contentItem(), "notes_SEG.01")
+    assert notes.hasActiveFocus()
+    # The A15 can pan the window before Qt has a keyboard rectangle.
+    QTest.qWait(80)
+    view = find_visual(w.contentItem(), "reportScroll")
+    top = notes.mapToItem(view, QPoint(0, 0)).y()
+    assert js("pageTopInset") <= top and top + notes.height() <= view.height() / 2, top
+
+    long_note = "Âncora e ligação à estação / North gate. " * 18
+    notes.setProperty("text", long_note)
+    notes.setProperty("cursorPosition", len(long_note))
+    QTest.qWait(120)
+    js("reportScroll.revealEditor(330)")
+    QTest.qWait(80)
+    cursor = notes.property("cursorRectangle")
+    top = notes.mapToItem(view, QPoint(0, 0)).y()
+    assert top + cursor.bottom() <= 330
+    assert notes.property("text") == long_note
+    assert notes.hasActiveFocus()
+    js("reportScroll.forceActiveFocus(); selectSection(4)")
+    QTest.qWait(180)
+    measurement = find_visual(w.contentItem(), "value_MAN.13")
+    measurement.forceActiveFocus()
+    QTest.qWait(100)
+    top = measurement.mapToItem(view, QPoint(0, 0)).y()
+    assert 0 < top and top + measurement.height() <= view.height() / 2, top
+    js("reportScroll.forceActiveFocus(); selectSection(0); reportScroll.contentY=0")
+    values["current"] = original
+    lem.changed.emit()
+    print("PASS: fixed Android question position through sync and editor above the keyboard")
+
+
+def check_short_report(device):
+    original = copy.deepcopy(values["current"])
+    identifier = "PCVE-SÉ-02_2026_2ºS_Âncora-North-Ação"
+    values["current"].update(identifier=identifier, revision=2, technician="Ângela França / North")
+    lem.changed.emit()
+    js("androidCamera=true; showFeedback=false; sectionPositions=({}); selectSection(0)")
+    view = find_visual(w.contentItem(), "reportScroll")
+    footer = find_visual(w.contentItem(), "appFooter")
+
+    # Window sizes after Android system bars on 640×320 and 840×390 screens.
+    for width, height in [(603, 272), (791, 342)]:
+        w.resize(width, height)
+        QTest.qWait(240)
+        first = find_visual(w.contentItem(), "checkpoint_SEG.01")
+        first_y = first.mapToScene(QPoint(0, 0)).y()
+        footer_y = footer.mapToScene(QPoint(0, 0)).y()
+        assert footer_y - first_y >= 72, (width, first_y, footer_y)
+        pointer_click("sectionTab_SITE")
+        assert js("selectedSection") == 1
+        pointer_click("sectionTab_SEG")
+        assert js("selectedSection") == 0
+        pointer_click("reportOptionsButton")
+        details = find_visual(w.contentItem(), "compactReportDetails")
+        assert details.isVisible() and identifier in details.property("text")
+        assert "Ângela França / North" in details.property("text")
+        assert find_visual(w.contentItem(), "downloadReportPhotosAction").isVisible()
+        js("reportMenu.close()")
+        QTest.qWait(180)
+
+        start = QPoint(int(view.width()) - 5, int(footer_y) - 16)
+        travel = js("chromeTravel")
+        point, _ = drag_page(device, start, travel, travel)
+        QTest.touchEvent(w, device).release(0, point, w).commit()
+        wait_for(lambda: js("chromeHidden"))
+        stop_scroll()
+        js("reportScroll.contentY=0; resetScrollChrome()")
+        wait_for(lambda: js("chromeAtTop") and js("chromeProgress") > 0.999)
+
+    values["current"].update(owner_id="another", _contract_unavailable="Contrato em eliminação")
+    lem.changed.emit()
+    QTest.qWait(80)
+    assert "Só leitura" in find_visual(w.contentItem(), "compactReportTitle").property("text")
+    assert js("compactReportNotice.visible && compactReportNotice.text === 'Contrato em eliminação'")
+    values["current"] = original
+    lem.changed.emit()
+    w.resize(390, 844)
+    QTest.qWait(160)
+    assert not js("shortReport")
+    assert find_visual(w.contentItem(), "reportSaveState").isVisible()
+    js("androidCamera=false")
+    print("PASS: short landscape report, section tabs, details, read-only notice and touch scrolling")
+
+
 def run_checks():
     try:
         w.setWidth(390)
@@ -236,6 +341,8 @@ def run_checks():
         js("sectionPositions=({1:300});selectSection(4)")
         wait_for(lambda: js("chromeProgress") > 0.999)
         assert not js("chromeHidden")
+        check_report_editor()
+        check_short_report(touch_device)
 
         # Desktop behavior stays fixed, including deliberate scroll movement.
         w.setProperty("autoHideChrome", False)

@@ -21,6 +21,10 @@ created = []
 def create(self, key, body):
     created.append((key, body))
 attrs["createIntervention"] = Slot(str, "QVariantMap", name="createIntervention")(create)
+shared = []
+def share(self, key, body):
+    shared.append((key, body))
+attrs["shareIntervention"] = Slot(str, "QVariantMap", name="shareIntervention")(share)
 Lem = type("Lem", (QObject,), attrs)
 """)
 exec(compile(prefix, str(source), "exec"), globals())
@@ -37,6 +41,67 @@ def navigate(name):
     assert js("navMenu.opened")
     trigger(name)
     assert not js("navMenu.visible")
+
+
+def check_assignment(person):
+    # On a fresh sign-in the request can arrive before the list of technicians.
+    values["interventions"][1].update(technician=person["id"], report_id="draft", handoff="revision")
+    values["users"] = []
+    lem.changed.emit()
+    navigate("commissioningDestination")
+    trigger("job_service")
+    combo = control("assignedTechnician")
+    save = control("saveAssignment")
+    assert not save.isEnabled()
+    assert combo.property("displayText") == "Técnico indisponível na lista"
+    other = dict(id="second", name="Outra equipa", role="tech")
+    values["users"] = [other, person]
+    lem.changed.emit()
+    QTest.qWait(100)
+    assert combo.property("currentText") == person["name"], combo.property("currentText")
+    assert not save.isEnabled()
+    combo.forceActiveFocus()
+    QTest.keyClick(w, Qt.Key.Key_Up)
+    QTest.qWait(80)
+    assert combo.property("currentText") == other["name"]
+    assert save.isEnabled() and save.property("movesDraft")
+    values["users"] = [person, other]
+    lem.changed.emit()
+    QTest.qWait(80)
+    assert combo.property("currentText") == other["name"]
+    trigger("saveAssignment")
+    assert shared[-1] == ("service", dict(technician="second", previous="tech", handoff="revision"))
+    lem.interventionSaved.emit("service", False, "Falha de teste")
+    values["users"] = [person]
+    lem.changed.emit()
+    QTest.qWait(80)
+    assert not save.isEnabled()
+    trigger("jobsBack")
+    trigger("job_service")
+    assert combo.property("currentText") == person["name"]
+    combo.forceActiveFocus()
+    QTest.keyClick(w, Qt.Key.Key_Up)
+    QTest.qWait(80)
+    assert combo.property("currentText") == "Sem atribuição individual"
+    trigger("saveAssignment")
+    assert shared[-1] == ("service", dict(technician=None, previous="tech"))
+    lem.interventionSaved.emit("service", False, "Falha de teste")
+    trigger("jobsBack")
+    trigger("newIntervention")
+    trigger("chooseStation_pcve")
+    new_technician = control("newTechnician")
+    new_technician.forceActiveFocus()
+    QTest.keyClick(w, Qt.Key.Key_Down)
+    values["users"] = [other, person]
+    lem.changed.emit()
+    QTest.qWait(80)
+    assert new_technician.property("currentText") == person["name"]
+    trigger("createIntervention")
+    assert created[-1] == ("request", dict(kind="commissioning", station_id="pcve", technician="tech"))
+    lem.interventionSaved.emit("request", False, "Falha de teste")
+    trigger("jobsBack")
+    trigger("jobsBack")
+    print("PASS: delayed and reordered users, unavailable assignment, explicit handoff and removal")
 
 
 def check():
@@ -91,6 +156,7 @@ def check():
     trigger("candidate_repair")
     assert js('!orderPage.choosingTasks && orderPage.targets[0].target === "repair"')
     trigger("orderBack")
+    check_assignment(person)
     values["user"] = person
     values["authenticated"] = False
     lem.changed.emit()

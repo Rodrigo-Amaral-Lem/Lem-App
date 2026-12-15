@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Versão 0.19.1 · Edição 2.37 · 15 de dezembro de 2026
+Android · Versão 0.19.1 · Edição 2.42 · 15 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -107,8 +107,10 @@ Em **Gerir IDs do contrato**, pesquise um ID ou abra o funil. O filtro desta jan
 
 1. Em **Gestão**, abra os IDs do contrato de preventivas ou de corretivas. Escolha **Exportar Excel** e guarde a folha. Mantenha os cabeçalhos e os IDs como texto, incluindo os zeros à esquerda.
 2. Corrija os dados e escolha **Importar Excel** no mesmo contrato. Pode deixar na folha apenas as linhas a atualizar. Os IDs omitidos continuam no contrato e os relatórios associados mantêm-se.
-3. Para atribuir o mesmo operador a todas as linhas importadas, preencha **Operador atual**. Este valor prevalece sobre a coluna do Excel. Deixe o campo vazio para usar os valores da folha.
-4. Verifique a pré-visualização antes de confirmar. A ficha do PCVE é partilhada pelos contratos. Os dados de identificação já verificados ficam protegidos.
+3. Use uma só coluna de operador. Para substituir o operador em todas as linhas, preencha **Operador atual**. Indique cada quantidade de tomadas uma única vez, por exemplo **2 x CCS2**.
+4. Verifique os campos da ficha partilhada e os **campos adicionais** na pré-visualização. Se alguém alterar os dados entretanto, reveja a folha e repita a pré-visualização. Os dados de identificação já verificados ficam protegidos.
+
+A potência e a limitação de potência usam **kVA**. A correção da unidade mantém o número registado. Por exemplo, uma ficha antiga com 50 kW passa a indicar 50 kVA.
 
 Nas corretivas, os IDs têm de existir no catálogo. Também pode usar a lista original sem cabeçalho. Para voltar a incluir um ID retirado, escolha **Recuperar**.
 
@@ -167,11 +169,17 @@ Para criar um contrato, o administrador abre **Gestão → Contratos de corretiv
 
 O nome segue o formato **Ano_Cliente_NomeContrato**, com o ano do início. As datas podem começar a partir de 1 de janeiro do ano atual. A data final pode coincidir com o início ou chegar ao segundo aniversário. Ambos os dias contam para a cobertura do PCVE.
 
-Para corrigir o cliente, o nome ou as datas, escolha **Modificar contrato** junto ao contrato de corretivas. Confirme com **Guardar alterações**. Os IDs mantêm-se associados sem voltar a importar a folha de Excel.
+Para corrigir o cliente, o nome ou as datas, escolha **Modificar contrato** e confirme em **Guardar alterações**. Os IDs mantêm-se associados. O catálogo e as novas visitas mostram o cliente atualizado. As visitas já planeadas mantêm o cliente anterior.
 
 1. Em **Corretivas**, escolha **Nova corretiva**. O técnico cria a sua própria corretiva fora de contrato. Para o administrador, a app sugere o contrato válido com início mais recente. Pode escolher outro contrato válido ou **Sem contrato**.
 2. Como administrador, escreva as **Notas para o técnico** e escolha **Criar corretiva**. Atribua-a na criação ou em **Guardar atribuição**. Para a incluir numa ordem, pesquise **COR-…**.
 3. O técnico abre a visita atribuída pela ordem, quando existe. Para entregar um rascunho sincronizado, o administrador escolhe o novo técnico e **Transferir atribuição e rascunho**. A referência, as notas, o rascunho e os anexos enviados seguem juntos.
+
+Em **Técnico responsável**, se aparecer **Técnico indisponível na lista**, aguarde a atualização dos utilizadores. Se a mensagem persistir, confirme a conta do técnico. Escolha **Sem atribuição individual** apenas se quiser retirar a atribuição.
+
+Se vir **Rascunho · por sincronizar**, escolha **Abrir rascunho**. Se o pedido já tiver uma ordem, escolha **Abrir ordem** e retome a mesma visita. **Fechado · por sincronizar** indica que falta enviar o fecho. Depois da confirmação, use **Consultar relatório** na ordem.
+
+A contagem da ordem inclui os fechos já confirmados. Se aparecer **A aguardar atualização**, volte a ligar-se ao servidor para receber o estado final da ordem.
 
 Para comissionar um PCVE, escolha **Comissionamentos → Novo comissionamento**, confirme o posto e escolha **Criar comissionamento**. O técnico pode criar o seu próprio comissionamento para um PCVE a que tenha acesso. O administrador pode incluir o comissionamento numa **Nova ordem** ou **Editar ordem**. Pesquise pelo ID do PCVE ou pela referência **COM-…**. Uma ordem pode juntar preventivas, corretivas e comissionamentos do mesmo PCVE. O técnico abre o comissionamento pela ordem quando esta começa. O comissionamento continua sem contrato e usa o mesmo formulário preventivo que a corretiva. O tipo de intervenção aparece no PDF.
 
@@ -185,13 +193,17 @@ Para comissionar um PCVE, escolha **Comissionamentos → Novo comissionamento**,
 
 Consulte a data e hora limite na lista. Um pedido apagado separadamente mantém o seu prazo de 48 horas. Se também retirou o ID da corretiva, recupere primeiro o ID e depois o pedido dentro desse prazo.
 
-Atualize a lista de IDs se outro administrador tiver recuperado o ID entretanto. Quando um pedido é eliminado definitivamente, a ordem regista o impedimento na visita pendente. A ordem fica concluída se essa era a última visita pendente.
+Atualize a lista de IDs se outro administrador tiver recuperado o ID entretanto. Enquanto o contrato de preventivas estiver no lixo, as visitas ficam pendentes. Se o servidor eliminar definitivamente o contrato ou um pedido, regista um impedimento em cada visita pendente afetada e avisa quem segue a ordem. A ordem fica concluída quando já não há visitas pendentes.
 
 ## 04 Preencher e navegar no relatório
 
 No topo do relatório encontra o ID do carregador, o estado e a contagem de respostas. A linha de grupos permite mudar de secção.
 
-Toque num separador visível ou em **Grupos** para escolher qualquer secção. A app conserva a posição ao mudar de grupo. Escolha **Opções** no topo. Confirme o identificador acima de **Opções do report** antes de sincronizar ou gerir o relatório.
+Toque num separador visível ou em **Grupos** para escolher qualquer secção. A app conserva a posição ao mudar de grupo. Abra **Opções** no topo e confirme o identificador antes de sincronizar ou gerir o relatório.
+
+Quando há pouco espaço em altura, o cabeçalho mostra o posto, o grupo e o estado de gravação. Em **Opções**, consulte o identificador completo e o proprietário. Percorra o menu até **Descarregar todas as evidências** para obter os anexos.
+
+Num rascunho novo, o botão **Descarregar evidências** pode estar desativado até à primeira sincronização. Pode continuar a responder enquanto aguarda a confirmação do servidor.
 
 Percorra as perguntas de cima para baixo. Cada cartão apresenta o código, a descrição, os controlos de resposta e as evidências aplicáveis.
 
@@ -263,7 +275,7 @@ Uma tensão fora do intervalo pode ser registada e fica assinalada. A indicaçã
 
 Abra a fotografia pela lupa ou pela miniatura. Afaste dois dedos sobre o detalhe para o ampliar e aproxime-os para reduzir a ampliação. Ao levantar os dedos, volta a ver a fotografia inteira. A ampliação é temporária e preserva a fotografia original.
 
-Nas fotografias disponíveis no dispositivo, use **Editar fotografia** para abrir a pré-visualização. O botão com a **seta circular**, sem texto, roda 90° para a direita. O botão com o **símbolo de recorte**, também sem texto, ativa ou desativa o recorte; fica colorido quando ativo. O recorte é opcional: arraste os cantos da seleção apenas se precisar. Pode combinar as duas operações e confirmar em **Guardar**. **Repor** desfaz os ajustes e **Cancelar** sai sem alterar a fotografia. O original da galeria permanece intacto. Também pode ampliar ou eliminar a fotografia; se ainda não estiver disponível localmente, descarregue-a primeiro.
+Use **Editar fotografia** para abrir a pré-visualização. A **seta circular** roda 90° para a direita. Para recortar, toque no **símbolo de recorte** e arraste os cantos da seleção. O botão fica colorido quando ativo. **Repor** desfaz os ajustes e **Cancelar** sai sem alterar a fotografia. **Guardar** aplica os ajustes em conjunto. A fotografia mantém a posição entre as imagens do item e o original da galeria fica intacto. Também pode ampliar ou eliminar a fotografia. Se ainda não estiver no dispositivo, descarregue-a primeiro.
 
 Os vídeos têm controlos de reprodução ou descarga. Confirme o enquadramento e a duração antes de enviar. A assinatura não pode ser recortada nem rodada; para a substituir, registe uma nova assinatura em FIN.02.
 

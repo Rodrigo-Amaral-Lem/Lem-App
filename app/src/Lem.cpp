@@ -147,12 +147,17 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
         QVariantMap localDrafts;
         for (auto it = m_reports.constBegin(); it != m_reports.constEnd(); ++it) {
             const auto r = it.value().toObject();
-            if (r["owner_id"] == m_user["id"] && r["dirty"].toBool() && !r.contains("_deleted_source_id") &&
+            if (r["owner_id"] == m_user["id"] && !r.contains("_deleted_source_id") &&
                 r["correction"].toObject().isEmpty()) {
                 const auto item = r["_order_item"].toString();
-                if (!item.isEmpty() || canBindInterventionDraft(r))
-                    localDrafts.insert(item.isEmpty() ? r["charger_id"].toString() : item, QVariantMap{{"id", it.key()},
-                        {"item", item}, {"conflict", r["_conflict"].toBool()}, {"closed", r["status"] == "closed"}});
+                const bool pending = r["dirty"].toBool();
+                const auto key = item.isEmpty() ? r["charger_id"].toString() : item;
+                const bool draft = r["status"] == "draft";
+                const bool currentVisit = !item.isEmpty() && (pending || draft || r["work_item_id"] == item);
+                const bool individual = item.isEmpty() && (pending || draft) && canResumeInterventionDraft(r);
+                if ((currentVisit || individual) && (pending || !localDrafts.contains(key)))
+                    localDrafts.insert(key, QVariantMap{{"id", it.key()}, {"item", item}, {"synced", !pending},
+                        {"conflict", r["_conflict"].toBool()}, {"closed", r["status"] == "closed"}});
             }
             const auto snapshot = r["snapshot"].toObject();
             reportSummaries.append(
@@ -681,6 +686,13 @@ void Lem::requestPhoto(QString path, QString destination, qint64 limit,
     });
 }
 
+QString Lem::serverMessage(const QString &error) {
+    // Multipart errors can append the transport description after the JSON body.
+    const auto body = error.left(error.lastIndexOf('}') + 1).toUtf8();
+    const auto detail = QJsonDocument::fromJson(body).object()["detail"].toString();
+    return detail.isEmpty() ? QStringLiteral("Verifique os campos e a ligação ao servidor.") : detail;
+}
+
 // Keep the multipart body alive by parenting it to the network reply.
 // Photograph uploads and Excel analysis use this separate request path.
 void Lem::multipart(QString method, QString path, QList<QPair<QString, QString>> fields,
@@ -738,7 +750,7 @@ void Lem::multipart(QString method, QString path, QList<QPair<QString, QString>>
                 error(code, detail);
             else {
                 m_busy = false;
-                status("Não foi possível enviar ficheiro: " + detail);
+                status(responseBody->exceeded ? detail : serverMessage(detail));
             }
         } else
             cb(data);
@@ -2655,6 +2667,7 @@ bool Lem::setCorrectionTimes(QString started, QString finished) {
         return false;
     m_current = corrected;
     status("Datas da correção guardadas.");
+    scheduleSync();
     return true;
 }
 
@@ -2667,7 +2680,7 @@ bool Lem::receiveReplacement(const QString &oldId, const QString &newId) {
     old["_conflict_reason"] = "O original foi substituído por uma correção. As suas alterações locais foram conservadas para consulta ou cópia.";
     m_reports[oldId] = old;
     if (m_current["id"] == oldId) m_current = old;
-    m_syncConflicts.insert(oldId);
+    m_syncConflicts.insert(oldId, std::nullopt);
     saveEdits(old);
     return persist();
 }
@@ -3690,8 +3703,9 @@ void Lem::commitExcel() {
         return;
     m_busy = true;
     status("A importar o Excel…");
+    const auto operationId = m_preview["operation_id"].toString();
     const QList<QPair<QString, QString>> fields{{"mapping", QString::fromUtf8(json(m_mapping))},
-                                                {"commit", "true"}, {"operation_id", m_preview["operation_id"].toString()}};
+                                                {"commit", "true"}, {"operation_id", operationId}};
     multipart("POST", path, fields,
               m_excelName, m_excel, [this, stationsOnly, corrective, cid](QByteArray data) {
                   m_busy = false;
@@ -3712,6 +3726,16 @@ void Lem::commitExcel() {
                   if (corrective) loadMemberships(cid, true);
                   refreshStations();
                   if (!stationsOnly) refresh();
+              }, [this, operationId](int code, const QString &error) {
+                  m_busy = false;
+                  // A conflict requires another review. Keep the receipt key on transport
+                  // failures so a lost acknowledgement can be retried without a second write.
+                  if (code == 409 && m_preview.value("operation_id") == operationId)
+                      m_preview = {};
+                  if (code == 0)
+                      status("Sem confirmação do servidor. Verifique a ligação e repita a confirmação desta pré-visualização.");
+                  else
+                      status(serverMessage(error));
               });
 }
 void Lem::createUser(QString email, QString name, QString password, QString role) {
@@ -3841,12 +3865,13 @@ void Lem::demo() {
         QJsonArray{QJsonObject{{"id", chargerId},
                                {"contract_id", cid},
                                {"external_id", "PCVE-DEMO-001"},
-                               {"details", QJsonObject{{"model", "DC 60 kW"},
+                               {"details", QJsonObject{{"model", "DC 60 kVA"},
                                                        {"serial", "000012"},
                                                        {"address", "Dados fictícios"},
                                                        {"cpe", "CPE-DEMO"},
                                                        {"manufacturer", "Exemplo"},
-                                                       {"power", "60 kW"}}},
+                                                       {"power", "60"},
+                                                       {"power_unit", "kVA"}}},
                                {"reports", QJsonArray{}}}};
     m_catalogues[cid] = m_chargers;
     const auto charger = m_chargers.first().toObject();

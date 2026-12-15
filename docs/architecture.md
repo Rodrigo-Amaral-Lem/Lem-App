@@ -142,8 +142,13 @@ results. Do not assume the page, account, selected report or answer value is unc
 ## Conflicts, deletion and cache policy
 
 401 clears the token while retaining local work. Permission/revision conflicts preserve protected
-work for comparison or an independent copy. Validation failure keeps local data for correction. A
-confirmed **410** tombstones the original report UUID. If the signed-in owner has pending edits, the
+work for comparison or an independent copy. After HTTP 413 or 422, automatic sync skips the
+rejected edit until the draft has a newer edit sequence. The comparison uses the sequence sent
+with the request so an edit made while waiting for the reply can also be retried. Saving only the
+dates of an administrator correction schedules a sync of the private draft. Replacing the closed
+original still requires explicit confirmation and server acceptance.
+
+A confirmed **410** tombstones the original report UUID. If the signed-in owner has pending edits, the
 same atomic checkpoint creates a separate read-only recovery copy and retains its private evidence.
 The recovery copy stays out of the upload queue. Clean deleted copies relinquish their private files
 only after the checkpoint succeeds. A draft deletion also sends a digest of the acknowledged evidence

@@ -730,6 +730,58 @@ struct LemReviewTest {
         }
         return true;
     }
+    static bool firstUploadOrder(const QString &root) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        client.m_token = "isolated-test-session";
+        for (const auto &name : {QStringLiteral("Âncora-antes"), QStringLiteral("São João-after")}) {
+            QImage image(32, 24, QImage::Format_RGB32);
+            image.fill(Qt::cyan);
+            const auto path = root + "/" + name + ".png";
+            CHECK(image.save(path));
+            client.attach("FIN.03", QUrl::fromLocalFile(path));
+            CHECK(await([&] { return !client.attachingFiles(); }));
+        }
+        const auto photos = client.m_current["photos"].toArray();
+        CHECK(photos.size() == 2);
+        const auto previous = photos.last().toObject()["id"].toString();
+        client.rotatePhoto(previous);
+        CHECK(wait(client));
+        auto report = client.m_current;
+        const auto first = photos.first().toObject()["id"].toString();
+        const auto second = report["photos"].toArray().last().toObject()["id"].toString();
+        CHECK(second != previous);
+
+        // The report itself was accepted, but neither attachment has reached the server.
+        report["revision"] = 1;
+        CHECK(client.checkpointReport(report, "Fixture checkpoint failed"));
+        QStringList uploads;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            const auto path = QUrl::fromEncoded(request.split(' ').value(1));
+            const auto id = path.fileName();
+            if (request.startsWith("DELETE ") && id == previous) {
+                reply(socket, "200 OK", {{"id", id}, {"deleted", true}, {"revision", 1}});
+            } else if (request.startsWith("PUT ") && !request.contains("name=\"replaces_id\"")) {
+                uploads.append(id);
+                reply(socket, "200 OK", {{"id", id}, {"digest", QString(64, 'a')}});
+            } else {
+                reply(socket, "400 Bad Request", {});
+            }
+        });
+        client.m_syncReport = report["id"].toString();
+        client.m_syncIds = {client.m_syncReport};
+        client.m_syncing = true;
+        client.syncPhotos(0, report, 0);
+        CHECK(await([&] { return !client.m_syncing; }));
+        CHECK(uploads.size() == 2);
+        CHECK(uploads.first() == first && uploads.last() == second);
+        return true;
+    }
+
     static bool replacementSync(const QString &root) {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         for (const auto &scenario : {QString("acknowledged"), QString("lost"), QString("legacy")}) {
@@ -978,6 +1030,7 @@ int main(int argc, char **argv) {
                     : mode == "field-integrity" ? LemReviewTest::fieldIntegrity(root.path())
                     : mode == "migration-sync" ? LemReviewTest::migrationSync(root.path())
                     : mode == "evidence-sync" ? LemReviewTest::evidenceSync(root.path()) &&
+                                                LemReviewTest::firstUploadOrder(root.path() + "/offline") &&
                                                 LemReviewTest::replacementSync(root.path())
                                           : LemReviewTest::cleanup(root.path());
     if (ok)

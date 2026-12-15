@@ -26,7 +26,9 @@ locate fonts, point `QT_QPA_FONTDIR` to the system font directory for that test 
 | Test family | Main checks |
 | --- | --- |
 | `qml-startup` | Real QML startup and seven-group model, using temporary demo storage |
-| `client-persistence`, `storage-migration`, `offline-persistence` | Journals, restart, private paths and acknowledgement/conflict protection |
+| `client-persistence`, `storage-migration`, `offline-persistence` | Journals, restart, private paths, delayed order refresh after a draft or closure acknowledgement, and conflict protection |
+| `data-safety-evidence-sync` | Upload order after rotating an unsent image, atomic replacement of an uploaded photograph, retries and recovery |
+| `dev-workflows-qml` | Local request actions, completion counts and visit controls before and after the closure receipt |
 | `local-pdf`, `report-groups` | PDF output, drawing/photo signature references, copy isolation and restart |
 | `server-settings`, `catalogue-notifications`, `report-projection-performance` | Preference migration, notification scope and projection behavior |
 | `network-security`, `evidence-crop-video` | Redirect/reply bounds, paths, cropping and media validation |
@@ -85,10 +87,33 @@ order search and planning, returning to a linked request, station selection for 
 types, a rejected save and the account sections. It uses a synthetic controller. Check the
 same paths on Android in portrait and landscape, including a short screen and offline data.
 
+`test_scroll_chrome.py` checks the report after deducting Android system bars from 640×320
+and 840×390 screens. Verify on the emulator that the first question is visible, the list
+scrolls by touch and **Opções** shows the full identifier, owner and evidence action.
+Rotate back to portrait and check the same report and pending edits.
+
+On Android, compare the first question's position before and after the first server
+acknowledgement and again while an edit is being saved. The download action should
+be disabled until the server has a revision or an uploaded attachment. Tap **Adicionar
+observação** near the bottom of the screen and type with the software keyboard open.
+Check the cursor, a longer note and a measurement field, then close the keyboard and
+reopen the report to verify the text.
+
+In `test_task_navigation.py`, check the assigned technician when the user list arrives
+after a request opens. A reordered list must preserve the chosen technician by ID. An
+unavailable technician must not enable an implicit removal. Check the same details
+after a fresh administrator login on Android.
+
 `test_pcve_catalogue_ui.py` covers the contract-independent lookup, live details, offline navigation
 and the desktop administrator's edit and Excel controls. The `station-identity` native test checks
 canonical details across memberships. The Android emulator should also exercise the shared catalogue
 on a signed-in account and after restarting without a server connection.
+
+The full offline sync run exercises two administrators importing the same memberships.
+Check that a conflict retires the stale preview and keeps the workbook for another review.
+An unreadable acknowledgement must retain the operation ID for a retry. The Excel preview
+and PCVE catalogue UI tests cover partial columns, operator overrides and power in kVA.
+The local PDF test also checks the units in the report bundle.
 
 ## Integration runners and build-helper checks
 
@@ -127,6 +152,10 @@ narrow portrait and short landscape layouts.
 
 They need available local sockets/ports. The offline runner uses port 18765 and also requires
 `pypdf` to inspect its generated PDFs. Do not point either runner at production.
+
+The full offline runner checks automatic sync after the technician corrects a draft rejected
+with HTTP 413. It also saves only the dates of a private correction, waits for automatic sync,
+reads the dates back and checks that the original closed report is intact.
 
 The offline runner verifies legacy reports with no contract ID or cached catalogue, exported by
 both their technician and an administrator after a LEM-to-CSMTEC change. It reads the direct PDF
