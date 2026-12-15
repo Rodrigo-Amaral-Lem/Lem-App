@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para desktop
 
-Desktop · Versão 0.19.0 · Edição 2.37 · 15 de dezembro de 2026
+Desktop · Versão 0.19.1 · Edição 2.38 · 15 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-desktop.pdf](manual-utilizador-desktop.pdf).
 
@@ -38,11 +38,11 @@ Instale a app, reserve espaço para fotografias e vídeos e ligue o computador �
 
 1. Abra a app e clique no **ícone da conta**, no canto superior direito.
 
-2. Confirme a **Ligação ao servidor**. **Usar servidor Lem** seleciona o piloto. Para desenvolvimento, indique **https://app-dev.loadingelectricmobility.com:4443**. Em legacy, indique o servidor da sua instalação.
+2. Em **Conta e ligação**, confirme o endereço em **Ligação ao servidor**. Para o alterar, abra essa secção, escreva o endereço e volte ao botão de entrada. **Usar servidor Lem** seleciona o piloto. Para desenvolvimento, indique **https://app-dev.loadingelectricmobility.com:4443**. Em legacy, indique o servidor da sua instalação.
 
 3. Na edição Entra, escolha **Entrar com Microsoft**, conclua a autenticação no navegador e regresse à app. Na edição legacy, preencha **Email** e **Password** e escolha **Entrar**.
 
-4. Em **Contratos**, selecione o contrato e escolha **Atualizar** para obter a informação disponível no servidor.
+4. Para uma visita atribuída, abra **Ordens de trabalho**. Para trabalhar por contrato, abra **Contratos**, selecione o contrato e escolha **Atualizar**.
 
 Num equipamento partilhado, para mudar de utilizador, termine a sessão na LEM e escolha **Entrar com outra conta**. Indique o **Email da conta LEM** e escolha **Continuar com esta conta**. Conclua a autenticação dessa conta na Microsoft e confirme o perfil ao regressar à LEM. **Usar entrada habitual** volta à entrada com a sessão Microsoft do navegador. Se o servidor indicar que ainda não suporta a escolha de conta, contacte a administração.
 
@@ -56,13 +56,23 @@ Numa compilação que inclua a opção **--data-dir**, abra o PowerShell na past
 
 Uma pasta nova começa com sessão terminada e sem reports. Repita o comando para reabrir os dados e as definições desse perfil. Pode manter o perfil habitual aberto ao mesmo tempo. A entrada com Microsoft usa o navegador do sistema.
 
+### Encontrar uma tarefa
+
+Depois de entrar, use os botões no topo da janela. Escolha **Ordens de trabalho** para ver as visitas atribuídas, **Corretivas** para uma reparação ou **Comissionamentos** para a entrada em serviço de um posto. Numa janela mais estreita, procure **OTs** ou abra **Menu** para ver os atalhos.
+
+Para procurar um posto pela morada ou pelo ID, abra **PCVEs**. Se souber o nome do cliente ou do contrato, comece em **Contratos**. Dentro de um report, use **Opções** para as ações desse relatório. Se a janela for estreita, volte ao ecrã anterior para abrir **Menu**.
+
+Só os administradores veem **Gestão**. Escolha **Contratos de preventivas** ou **Contratos de corretivas** para gerir os respetivos IDs. Em **Importação e reports**, confirme o contrato de preventivas no topo antes de importar uma folha ou alterar os logótipos. Em **Contas e acessos**, confirme o contrato antes de atribuir técnicos. Para mudar de área, escolha **Áreas de gestão**. Em **Contratos de corretivas**, use **Voltar**.
+
+![Áreas de gestão e atalhos de um administrador numa janela larga. Dados fictícios.](manuals/images/gestao-desktop.png)
+
 ### Consultar documentos e atualizações
 
-Em **Conta e ligação**, escolha **Ver Termos de Utilização** ou **Ver Aviso de Privacidade**. Os dois PDFs incluem português e inglês e podem ser abertos antes do início de sessão ou sem rede, com o leitor de PDF do dispositivo. Quando a app inclui uma revisão, **Novos documentos legais · Consultar** mostra o resumo. **Marcar aviso como visto** dispensa o aviso dessa revisão.
+Em **Conta e ligação → Termos e privacidade**, escolha **Ver Termos de Utilização** ou **Ver Aviso de Privacidade**. Os dois PDFs incluem português e inglês e podem ser abertos antes do início de sessão ou sem rede, com o leitor de PDF do dispositivo. Quando a app inclui uma revisão, **Novos documentos legais · Consultar** mostra o resumo. **Marcar aviso como visto** dispensa o aviso dessa revisão.
 
 A app procura novas versões no GitHub ao arrancar e a cada seis horas enquanto estiver aberta. O canal **Releases** apresenta versões estáveis. Nos ensaios de desenvolvimento, a opção **Incluir pré-releases** do menu de diagnóstico acrescenta versões de teste à pesquisa. A app escolhe a versão mais recente adequada ao dispositivo e ao método de autenticação.
 
-Para verificar no momento, abra **Conta e ligação → Procurar atualizações**. A pesquisa funciona também com os lembretes semanais desligados. O aviso mostra a versão instalada, a disponível e as alterações. **Descarregar** abre o ficheiro no navegador. Conclua a instalação no dispositivo. Para rever o aviso, abra **Conta e ligação → Ver atualização**. Se desligar **Lembretes semanais de atualização**, continua a receber o primeiro aviso de cada nova versão. Quando o servidor exige uma versão superior, o aviso indica o mínimo necessário para voltar a entrar.
+Para verificar no momento, abra **Conta e ligação → Atualizações → Procurar atualizações**. A pesquisa funciona também com os lembretes semanais desligados. O aviso mostra a versão instalada, a disponível e as alterações. **Descarregar** abre o ficheiro no navegador. Conclua a instalação no dispositivo. Para rever o aviso, abra **Atualizações → Ver atualização**. Se desligar **Lembretes semanais**, continua a receber o primeiro aviso de cada nova versão. Quando o servidor exige uma versão superior, o aviso indica o mínimo necessário para voltar a entrar.
 
 ### Alterar a minha password (legacy)
 
@@ -134,11 +144,17 @@ O cartão **Concluído** indica que esse PCVE tem uma intervenção fechada no c
 
 ### Ordens de trabalho
 
-Em **OTs**, o técnico vê as ordens que lhe foram atribuídas. O administrador vê as suas ordens e as que segue. Para acompanhar outra ordem, escolha **Ver OTs que não sigo**, abra a ordem e escolha **Seguir**. Use **Voltar às minhas OTs** para regressar à lista habitual.
+Em **Ordens de trabalho**, o técnico vê as ordens que lhe foram atribuídas. O administrador vê as suas ordens e as que segue. Para acompanhar outra ordem, escolha **Ver OTs que não sigo**, abra a ordem e escolha **Seguir**. Use **Voltar às minhas OTs** para regressar à lista habitual.
 
-Escolha uma ordem para consultar os técnicos, as datas e as intervenções. Em cada visita, expanda **Informação do ID** para consultar a ficha e as notas do contrato. **Operador** identifica quem opera o PCVE e **Cliente** identifica o cliente do trabalho. Podem ser entidades diferentes.
+Em **As minhas ordens**, pesquise pelo código da OT, ID do PCVE, contrato ou nome do técnico. Em cada linha, veja o início, o prazo e o progresso da ordem. A contagem inclui as intervenções marcadas como inválidas. Abra a ordem para ver a equipa e as visitas. Em cada visita, expanda **Informação do ID** para consultar a ficha e as notas do contrato. **Operador** identifica quem opera o PCVE e **Cliente** identifica o cliente do trabalho. Podem ser entidades diferentes.
 
-O administrador escolhe **Nova ordem**, indica o início e o prazo, seleciona técnicos e acrescenta os IDs por fazer. As setas junto de **Retirar** movem a visita uma posição para cima ou para baixo. Em **Editar ordem** pode ajustar o prazo, a equipa e as intervenções por fazer. Se a ordem mudar durante a edição, escolha **Rever alterações**. A app conserva os seus ajustes e recebe os campos que só mudaram no servidor. Nos campos alterados dos dois lados, escolha **Usar valor do servidor** ou **Manter o meu valor** antes de guardar. Depois do início, a data inicial fica fixa. Um ID com rascunho em curso permanece na ordem. Antes do dia de início, **Cancelar ordem** e **Confirmar cancelamento** libertam os IDs pendentes. A ordem é eliminada 24 horas após o cancelamento. Os relatórios e os anexos já guardados são conservados. Numa ordem concluída pode escolher **Deixar de seguir**.
+Para criar uma ordem como administrador, escolha **Nova ordem**.
+
+1. Indique o início e o prazo. Escreva as datas no formato ano-mês-dia.
+2. Em **Técnicos**, selecione quem vai executar o trabalho.
+3. Em **Intervenções**, escolha **Adicionar intervenção**. Pesquise pelo ID, pela referência ou pelo contrato. Selecione a visita e repita para acrescentar outras. Confirme a lista antes de escolher **Guardar ordem** ou **Planear rota antes de guardar**.
+
+Para ajustar a sequência, use as setas junto de **Retirar**. Em **Editar ordem** pode ajustar o prazo, a equipa e as intervenções por fazer. Se a ordem mudar durante a edição, escolha **Rever alterações**. A app conserva os seus ajustes e recebe os campos que só mudaram no servidor. Nos campos alterados dos dois lados, escolha **Usar valor do servidor** ou **Manter o meu valor** antes de guardar. Depois do início, a data inicial fica fixa. Um ID com rascunho em curso permanece na ordem. Antes do dia de início, **Cancelar ordem** e **Confirmar cancelamento** libertam os IDs pendentes. A ordem é eliminada 24 horas após o cancelamento. Os relatórios e os anexos já guardados são conservados. Numa ordem concluída pode escolher **Deixar de seguir**.
 
 A partir do dia de início em Lisboa, o técnico pode escolher qualquer ID e **Abrir intervenção**. Para trabalhar sem rede, atualize a ordem após o início enquanto ainda tem ligação. O seu rascunho offline aparece como **Em preenchimento · por sincronizar**. **Consultar rascunho** abre o trabalho do colega identificado na ordem. **Consultar cópia local em conflito** abre o seu trabalho da mesma visita. Se o ID ficar temporariamente indisponível, **Recuperar rascunho local** abre a cópia guardada no dispositivo. Em ecrãs baixos, percorra a visita até esse botão. Após a reposição do ID ou da atribuição, sincronize para retomar a mesma visita. Para entregar o trabalho a outro técnico, escolha **Guardar cópia para entrega**. O ZIP inclui as respostas e os anexos disponíveis no dispositivo. Se a intervenção for impossível, escolha **Assinalar impedimento**, escreva o motivo e confirme em **Marcar inválida**. A ação fica indisponível enquanto o ID estiver retirado ou o contrato estiver no lixo. O administrador pode planear uma nova visita com um rascunho próprio. A última tarefa resolvida regista a hora de fecho. **Recuperar rascunho** abre uma cópia anterior para consulta. **Relatório removido** identifica um documento apagado após o fecho.
 
@@ -159,7 +175,11 @@ Se a app confirmar que a ordem foi guardada mas não conseguir mostrar o detalhe
 
 ### Corretivas e comissionamentos
 
-Em **PCVEs**, abra a ficha e escolha **Corretivas** ou **Comissionamentos**. Para criar um contrato, o administrador abre **Gestão → Contratos de corretivas** e escolhe **Criar contrato de corretivas**. Preencha o cliente, o nome e as datas. Use a primeira folha de um ficheiro XLSX com um ID já registado por linha na coluna A, sem cabeçalho. Um ID desconhecido ou repetido impede a importação de toda a folha.
+Abra **Corretivas** ou **Comissionamentos** para procurar pedidos pelo ID do posto, pela referência ou pelo contrato. Para ver apenas os pedidos de um posto, abra primeiro a ficha em **PCVEs** e escolha o tipo de intervenção.
+
+Para criar um pedido, inicie sessão com ligação ao servidor. Se aparecer **Escolher PCVE**, procure o posto pelo ID, pela morada ou pelo número de série e confirme o PCVE. Se o pedido indicar **Ordem de trabalho**, escolha **Abrir ordem** junto do código da OT. Use **Voltar** para regressar ao pedido.
+
+Para criar um contrato, o administrador abre **Gestão → Contratos de corretivas** e escolhe **Criar contrato de corretivas**. Preencha o cliente, o nome e as datas. Use a primeira folha de um ficheiro XLSX com um ID já registado por linha na coluna A, sem cabeçalho. Um ID desconhecido ou repetido impede a importação de toda a folha.
 
 O nome segue o formato **Ano_Cliente_NomeContrato**, com o ano do início. As datas podem começar a partir de 1 de janeiro do ano atual. A data final pode coincidir com o início ou chegar ao segundo aniversário. Ambos os dias contam para a cobertura do PCVE.
 
@@ -169,7 +189,7 @@ Para corrigir o cliente, o nome ou as datas, escolha **Modificar contrato** junt
 2. Como administrador, escreva as **Notas para o técnico** e escolha **Criar corretiva**. Atribua-a na criação ou em **Guardar atribuição**. Para a incluir numa ordem, pesquise **COR-…**.
 3. O técnico abre a visita atribuída pela ordem, quando existe. Para entregar um rascunho sincronizado, o administrador escolhe o novo técnico e **Transferir atribuição e rascunho**. A referência, as notas, o rascunho e os anexos enviados seguem juntos.
 
-Para comissionar um PCVE, abra a ficha, escolha **Comissionamentos** e escolha **Novo comissionamento**. O técnico pode criar o seu próprio comissionamento para um PCVE a que tenha acesso. O administrador pode incluir o comissionamento numa **Nova ordem** ou **Editar ordem**. Pesquise pelo ID do PCVE ou pela referência **COM-…**. Uma ordem pode juntar preventivas, corretivas e comissionamentos do mesmo PCVE. O técnico abre o comissionamento pela ordem quando esta começa. O comissionamento continua sem contrato e usa o mesmo formulário preventivo que a corretiva. O tipo de intervenção aparece no PDF.
+Para comissionar um PCVE, escolha **Comissionamentos → Novo comissionamento**, confirme o posto e escolha **Criar comissionamento**. O técnico pode criar o seu próprio comissionamento para um PCVE a que tenha acesso. O administrador pode incluir o comissionamento numa **Nova ordem** ou **Editar ordem**. Pesquise pelo ID do PCVE ou pela referência **COM-…**. Uma ordem pode juntar preventivas, corretivas e comissionamentos do mesmo PCVE. O técnico abre o comissionamento pela ordem quando esta começa. O comissionamento continua sem contrato e usa o mesmo formulário preventivo que a corretiva. O tipo de intervenção aparece no PDF.
 
 ### Apagar e recuperar pedidos ou IDs (administrador)
 
@@ -185,7 +205,7 @@ Atualize a lista de IDs se outro administrador tiver recuperado o ID entretanto.
 
 ## 04 Preencher e navegar no relatório
 
-Confirme o ID do carregador e o estado no topo. Clique num separador ou em **Grupos** para mudar de secção. Os três pontos abrem as **Opções do report**. Use **Rever report** para identificar o que falta preencher ou anexar.
+Confirme o ID do carregador e o estado no topo. Clique num separador ou em **Grupos** para mudar de secção. Escolha **Opções** no topo. Confirme o identificador acima de **Opções do report** antes de sincronizar ou gerir o relatório. Use **Rever report** para identificar o que falta preencher ou anexar.
 
 | Ordem | Grupo | Conteúdo |
 | --- | --- | --- |
@@ -402,7 +422,7 @@ A cache offline da app não é cifrada pela própria aplicação e não exige bi
 
 ### Libertar espaço com segurança
 
-No menu da conta, **Limpar cópias locais** remove fotografias e vídeos privados da app que já foram confirmados pelo servidor e cumprem as condições de limpeza. Inclui cópias que estavam mantidas offline. Os relatórios, as respostas e o histórico permanecem disponíveis. As ordens seguidas deixam de descarregar automaticamente as evidências desse report até usar **Descarregar todas as evidências**.
+Em **Conta e ligação → Dados neste dispositivo**, **Limpar cópias locais** remove fotografias e vídeos privados da app que já foram confirmados pelo servidor e cumprem as condições de limpeza. Inclui cópias que estavam mantidas offline. Os relatórios, as respostas e o histórico permanecem disponíveis. As ordens seguidas deixam de descarregar automaticamente as evidências desse report até usar **Descarregar todas as evidências**.
 
 A limpeza não apaga os originais da galeria nem as evidências do servidor. Trabalho pendente, em conflito ou sem confirmação mantém os ficheiros protegidos. Depois da limpeza, será necessária rede para voltar a descarregar os originais removidos.
 
@@ -412,9 +432,9 @@ A limpeza não apaga os originais da galeria nem as evidências do servidor. Tra
 
 ### Guardar uma cópia para consulta ou entrega
 
-1. Abra um relatório **fechado**, escolha os três pontos no cabeçalho e procure a secção **Exportar**.
+1. Abra um relatório **fechado**, escolha **Opções** no cabeçalho e procure a secção **Exportar**.
 
-2. Escolha **Exportar PDF** para o documento de leitura ou **PDF + evidências (ZIP)** para o conjunto com os ficheiros originais.
+2. Escolha **Exportar PDF** para o documento de leitura ou **Exportar PDF e evidências (ZIP)** para o conjunto com os ficheiros originais.
 
 3. Escolha o destino no seletor de ficheiros do sistema e aguarde a confirmação. Abra o ficheiro guardado antes de o partilhar.
 

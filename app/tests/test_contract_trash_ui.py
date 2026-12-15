@@ -28,6 +28,7 @@ exec(compile(prefix,str(source),"exec"), globals())
 values["authenticated"]=True
 lem.changed.emit()
 js('splashActive=false; page="admin"')
+trigger("managePreventive")
 for width,height in [(390,844),(1050,850),(640,390)]:
     w.setWidth(width); w.setHeight(height)
     QTest.qWait(80)

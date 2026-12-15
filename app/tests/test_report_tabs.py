@@ -446,6 +446,7 @@ def run_tests():
         assert header.height() - origin.y() - logo.height() >= 6, "Logo needs clearance above the toolbar rule"
         trigger("accountButton")
         assert js("loginDialog.opened")
+        trigger("dataSection")
         trigger("clearLocalCopiesButton")
         assert js("clearLocalCopiesDialog.opened")
         trigger("cancelClearLocalCopies")
@@ -528,7 +529,7 @@ def run_tests():
                 w,
                 Qt.MouseButton.LeftButton,
                 Qt.KeyboardModifier.NoModifier,
-                QPoint(8, int(w.height() / 2)),
+                QPoint(4, int(w.height() / 2)),  # Outside the sheet’s 8 px margin.
             )
             QTest.qWait(70)
             assert not js("navMenu.visible")

@@ -2,7 +2,7 @@
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 cmake_minimum_required(VERSION 3.25)
-project(Lem VERSION 0.19.0 LANGUAGES CXX)
+project(Lem VERSION 0.19.1 LANGUAGES CXX)
 set(LEM_PRERELEASE "" CACHE STRING "SemVer prerelease identifiers, for example rc.2")
 set(LEM_VERSION_NAME "${PROJECT_VERSION}")
 if(LEM_PRERELEASE)
@@ -11,7 +11,7 @@ if(LEM_PRERELEASE)
  endif()
  string(APPEND LEM_VERSION_NAME "-${LEM_PRERELEASE}")
 endif()
-set(LEM_VERSION_CODE 219 CACHE STRING "Increasing Android release code, including previews")
+set(LEM_VERSION_CODE 220 CACHE STRING "Increasing Android release code, including previews")
 if(NOT LEM_VERSION_CODE MATCHES "^[1-9][0-9]*$" OR LEM_VERSION_CODE GREATER 2100000000)
  message(FATAL_ERROR "Invalid Android version code")
 endif()
@@ -82,6 +82,8 @@ include(cmake/AndroidOpenSSL.cmake)
 lem_deploy_android_openssl(Lem)
 set_source_files_properties(qml/PhotoCropDialog.qml PROPERTIES QT_RESOURCE_ALIAS PhotoCropDialog.qml)
 set_source_files_properties(qml/SignatureDialog.qml PROPERTIES QT_RESOURCE_ALIAS SignatureDialog.qml)
+set_source_files_properties(qml/TaskRow.qml PROPERTIES QT_RESOURCE_ALIAS TaskRow.qml)
+set_source_files_properties(qml/TaskButton.qml PROPERTIES QT_RESOURCE_ALIAS TaskButton.qml)
 set_source_files_properties(qml/Interventions.qml PROPERTIES QT_RESOURCE_ALIAS Interventions.qml)
 set_source_files_properties(qml/WorkOrders.qml PROPERTIES QT_RESOURCE_ALIAS WorkOrders.qml)
 set_source_files_properties(qml/RoutePlanner.qml PROPERTIES QT_RESOURCE_ALIAS RoutePlanner.qml)
@@ -94,7 +96,7 @@ set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml")
 qt_add_qml_module(Lem
  URI Lem VERSION 1.0
  OUTPUT_DIRECTORY "${QT_QML_OUTPUT_DIRECTORY}/Lem"
- QML_FILES qml/Interventions.qml qml/WorkOrders.qml qml/RoutePlanner.qml qml/RouteCorrections.qml qml/SignatureDialog.qml qml/Main.qml qml/Measurements.js qml/PhotoCropDialog.qml
+ QML_FILES qml/TaskRow.qml qml/TaskButton.qml qml/Interventions.qml qml/WorkOrders.qml qml/RoutePlanner.qml qml/RouteCorrections.qml qml/SignatureDialog.qml qml/Main.qml qml/Measurements.js qml/PhotoCropDialog.qml
 )
 qt_add_resources(Lem branding PREFIX /branding BASE "${CMAKE_CURRENT_SOURCE_DIR}/../shared/branding"
  FILES ../shared/branding/lem-logo-tight.svg ../shared/branding/report-logos.json)

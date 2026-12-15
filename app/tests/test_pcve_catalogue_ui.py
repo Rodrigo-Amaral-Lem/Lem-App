@@ -298,6 +298,7 @@ def checks():
         values["chargers"][0].update(station_id="station", external_id="PCVE-071")
         lem.changed.emit()
         js('page="admin"')
+        trigger("managePreventive")
         trigger("manageContractIds")
         assert js('contractIdsDialog.opened && managedIds.count === 1')
         pointer_click("managedIdsFilterButton")
@@ -374,16 +375,16 @@ def checks():
         QTest.qWait(100)
         assert js('navigationButton.hovered && !navigationButton.ToolTip.visible')
         pointer_click("navigationButton")
-        pcve_menu = next(i for i in range(js("navMenu.count"))
-                         if js(f"navMenu.itemAt({i}).objectName") == "pcveCatalogueMenuItem")
-        assert js(f'navMenu.itemAt({pcve_menu}).text === "PCVEs" && !navigationButton.ToolTip.visible')
+        pcve_menu = find_visual(w.contentItem(), "pcveCatalogueMenuItem")
+        assert pcve_menu.isVisible() and pcve_menu.property("text") == "PCVEs"
+        assert not js("navigationButton.ToolTip.visible")
         # Both pages share the mobile navigation and footer. The bottom of the
         # work-order viewport must leave its final action above the sync button.
         assert js('orderPage.mapToItem(appFooter, 0, orderPage.height).y <= 0')
         pointer_click("pcveCatalogueMenuItem")
         assert js('page === "pcves" && pcveList.count === 3 && !contractChrome.visible')
         pointer_click("navigationButton")
-        assert js(f'navMenu.itemAt({pcve_menu}).current')
+        assert pcve_menu.property("current")
         js("navMenu.close()")
         # Preserve the selected card's screen position and the history scroll,
         # even with many results and a contract selection behind the report.
@@ -427,7 +428,7 @@ def checks():
         values["user"] = {}
         values["stations"] = []
         lem.changed.emit()
-        assert not js(f'navMenu.itemAt({pcve_menu}).visible')
+        assert not nav_button.isVisible() and not pcve_menu.isVisible()
         assert not errors, errors
         print("PASS: independent PCVE menu, search, live data, offline navigation, desktop edit and Excel preview")
         print("Previews:", PREVIEW_DIR)

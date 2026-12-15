@@ -64,6 +64,7 @@ python app/tests/test_suggested_notes_ui.py
 python app/tests/test_photo_delegate_stability.py
 python app/tests/test_report_groups_054.py
 python -X utf8 -B app/tests/test_checkpoint_save_ui.py
+python -X utf8 -B app/tests/test_task_navigation.py
 python -X utf8 -B app/tests/test_pcve_catalogue_ui.py
 python -X utf8 -B app/tests/test_contract_notes_ui.py
 ```
@@ -78,6 +79,11 @@ The compact PCVE navigation check also verifies that the work-order viewport end
 The wider `app/tests/test_*.py` collection covers navigation, scroll bounds, Android margins, import
 preview, feedback, export visibility and accounts. Most are standalone runners; do not assume
 `pytest app/tests` is their entry point. Read each runner's header and argument handling.
+
+`test_task_navigation.py` exercises the compact menu as an administrator and a technician,
+order search and planning, returning to a linked request, station selection for both request
+types, a rejected save and the account sections. It uses a synthetic controller. Check the
+same paths on Android in portrait and landscape, including a short screen and offline data.
 
 `test_pcve_catalogue_ui.py` covers the contract-independent lookup, live details, offline navigation
 and the desktop administrator's edit and Excel controls. The `station-identity` native test checks

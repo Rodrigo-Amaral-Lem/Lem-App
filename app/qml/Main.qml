@@ -163,9 +163,7 @@ ApplicationWindow {
     readonly property bool legalNoticePending: !!legalRevision.version && legalNotices.seen[legalReaderKey] !== legalRevisionKey
     function openLegalNotice() {
         openAccount();
-        Qt.callLater(function() {
-            loginScroll.contentY = Math.max(0, Math.min(legalSection.y, loginForm.implicitHeight - loginScroll.height));
-        });
+        loginDialog.showSection(legalSection);
     }
     property bool splashActive: true
     readonly property var reportBrandCatalogue: lem.reportBrands()
@@ -521,6 +519,8 @@ ApplicationWindow {
             return reportChrome.implicitHeight;
         if (page === "pcves")
             return pcveChrome.implicitHeight;
+        if (page === "admin" && adminArea.currentIndex < 0)
+            return 0;
         return contractChrome.implicitHeight + (page === "catalog" ? pageGap + catalogChrome.implicitHeight : 0);
     }
     // Geometric icons do not depend on platform fonts or Unicode glyph coverage.
@@ -903,7 +903,7 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    UiLabel { text: sheet.contextLabel; visible: !!text; color: win.brandPrimary }
+                    UiLabel { Layout.fillWidth: true; text: sheet.contextLabel; visible: !!text; color: win.brandPrimary; elide: Text.ElideRight }
                     UiLabel { Layout.fillWidth: true; text: sheet.heading; font.bold: true; font.pixelSize: 19; wrapMode: Text.Wrap }
                 }
                 UiIconButton { objectName: sheet.objectName + "Close"; symbol: "close"; text: "Fechar"; onClicked: sheet.close() }
@@ -1490,6 +1490,8 @@ ApplicationWindow {
     }
     onPageChanged: {
         if (page === "catalog" || page === "contracts") Qt.callLater(ensureContractAccess);
+        if (orderPage && page !== "orders" && page !== "report")
+            orderPage.fromJob = false;
         if (page === "contracts" && commercialSession) lem.loadCorrectiveContracts("");
         if ((page === "catalog" || page === "admin") && typeof lem.leaveInterventionScope === "function")
             lem.leaveInterventionScope();
@@ -1521,6 +1523,16 @@ ApplicationWindow {
         draftNeedingNotes = "";
         // Both roles see available instructions on creation. Keep the technician's reminder on revisits.
         if (created || lem.user.role === "tech") showReportNotes(true);
+    }
+    function showJobs(kind) {
+        jobsPage.list(kind);
+        jobsPage.origin = "menu";
+        page = "interventions";
+    }
+    function openManagement() {
+        adminArea.select(-1);
+        page = "admin";
+        if (lem.authenticated) lem.loadUsers();
     }
     function showStationJobs(kind, station) {
         jobsPage.list(kind);
@@ -1701,6 +1713,12 @@ ApplicationWindow {
         }).length;
     }
     function navigateBack() {
+        if (page === "admin") {
+            if (Qt.inputMethod.visible) Qt.inputMethod.hide();
+            else if (adminArea.currentIndex >= 0) adminArea.select(-1);
+            else page = homePage;
+            return;
+        }
         if (page === "interventions") {
             if (Qt.inputMethod.visible) Qt.inputMethod.hide();
             else jobsPage.back();
@@ -1725,7 +1743,9 @@ ApplicationWindow {
         // Android's Back sequence must not also bind a keyboard's Backspace.
         sequences: win.androidCamera ? ["Back"] : [StandardKey.Back]
         enabled: !win.splashActive && (win.page === "report" || (win.page !== win.homePage && (win.page === "pcves" || win.page === "catalog")) ||
-                                       win.page === "orders" || win.page === "interventions")
+                                       win.page === "orders" || win.page === "interventions" ||
+                                       (win.page === "admin" && !contractIdsDialog.visible && !membershipDialog.visible &&
+                                        !deleteContractDialog.visible && !deletedContractsDialog.visible && !resetPasswordDialog.visible))
                  && !reviewDialog.opened && !groupDialog.opened && !detailsDialog.opened && !pcveDetailsDialog.opened
                  && !pcveEditDialog.opened && !pcveImportDialog.opened && !contractNotesDialog.visible
                  && !photoPreview.opened && !cropDialog.opened && !removePhotoDialog.opened && !deleteReportDialog.opened
@@ -1963,8 +1983,8 @@ ApplicationWindow {
                 }
                 UiButton {
                     objectName: "workOrdersButton"
-                    text: "OTs"
-                    Accessible.name: "OTs"
+                    text: win.width >= 1100 ? "Ordens de trabalho" : "OTs"
+                    Accessible.name: "Ordens de trabalho (OTs)"
                     visible: win.width > 820 && !!lem.user.id
                     checked: win.page === "orders"
                     onClicked: win.page = "orders"
@@ -1982,74 +2002,40 @@ ApplicationWindow {
                     text: "Gestão"
                     checked: win.inManagement
                     visible: win.width > 820 && lem.user.role === "admin"
-                    enabled: !lem.busy
-                    onClicked: {
-                        win.page = "admin";
-                        lem.loadUsers();
-                    }
+                    enabled: !lem.busy && !jobsPage.saving
+                    onClicked: win.openManagement()
                 }
-                UiHeaderButton {
-                    implicitHeight: win.touchHeight
-                    implicitWidth: win.touchHeight
+                UiButton {
+                    text: "Corretivas"
+                    objectName: "correctiveButton"
+                    visible: win.width >= 1000 && !!lem.user.id
+                    checked: win.page === "interventions" && jobsPage.origin === "menu" && jobsPage.corrective
+                    enabled: !lem.busy && !jobsPage.saving
+                    onClicked: win.showJobs("corrective")
+                }
+                UiButton {
+                    text: "Comissionamentos"
+                    objectName: "commissioningButton"
+                    visible: win.width >= 1000 && !!lem.user.id
+                    checked: win.page === "interventions" && jobsPage.origin === "menu" && !jobsPage.corrective
+                    enabled: !lem.busy && !jobsPage.saving
+                    onClicked: win.showJobs("commissioning")
+                }
+                LabelledIconButton {
                     id: navigationButton
                     Accessible.name: "Abrir navegação"
                     objectName: "navigationButton"
                     symbol: "menu"
-                    visible: win.width <= 820 && win.page !== "report"
-                    onClicked: navMenu.visible = !navMenu.visible
-                    Base.Menu {
-                        id: navMenu
-                        popupType: Popup.Item
-                        width: 220
-                        x: parent.width - width
-                        y: parent.height
-                        palette: lightPalette
-                        background: Rectangle {
-                            color: "#ffffff"
-                            border.color: win.outline
-                            radius: 8
-                        }
-                        objectName: "navigationMenu"
-                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-                        DestinationItem {
-                            current: win.inContractMenu
-                            text: "Contratos"
-                            visible: win.canBrowseContracts
-                            onTriggered: win.page = "contracts"
-                        }
-                        DestinationItem {
-                            current: win.page === "orders"
-                            text: "OTs"
-                            visible: !!lem.user.id
-                            onTriggered: win.page = "orders"
-                        }
-                        DestinationItem {
-                            objectName: "pcveCatalogueMenuItem"
-                            current: win.inPcveMenu
-                            text: "PCVEs"
-                            visible: !!lem.user.id
-                            enabled: !lem.busy
-                            onTriggered: win.page = "pcves"
-                        }
-                        Base.MenuSeparator {
-                            visible: lem.user.role === "admin"
-                            height: visible ? implicitHeight : 0
-                        }
-                        DestinationItem {
-                            current: win.inManagement
-                            text: "Gestão"
-                            visible: lem.user.role === "admin"
-                            onTriggered: {
-                                win.page = "admin";
-                                lem.loadUsers();
-                            }
-                        }
-                    }
+                    text: "Menu"
+                    visible: win.width < 1000 && win.page !== "report" && !!lem.user.id
+                    onClicked: navMenu.open()
                 }
-                UiHeaderButton {
+                LabelledIconButton {
                     visible: win.page === "report"
                     symbol: "more"
-                    implicitWidth: win.touchHeight
+                    text: "Opções"
+                    leftPadding: 8
+                    rightPadding: 8
                     Accessible.name: "Opções do report"
                     objectName: "reportOptionsButton"
                     onClicked: reportMenu.visible = !reportMenu.visible
@@ -2103,7 +2089,7 @@ ApplicationWindow {
             }
             UiButton {
                 Layout.fillWidth: true
-                visible: win.legalNoticePending && (win.page === "catalog" || win.page === win.homePage)
+                visible: !!lem.user.id && win.legalNoticePending && (win.page === "catalog" || win.page === win.homePage)
                 text: "Novos documentos legais · Consultar"
                 onClicked: win.openLegalNotice()
             }
@@ -2291,7 +2277,7 @@ ApplicationWindow {
             }
             UiLabel {
                 objectName: "operationStatus"
-                visible: !win.compact
+                visible: !win.compact || !lem.user.id
                 text: win.operationSummary
                 elide: Text.ElideRight
                 maximumLineCount: 1
@@ -2299,6 +2285,7 @@ ApplicationWindow {
             }
             UiButton {
                 objectName: "syncButton"
+                visible: !!lem.user.id
                 Layout.fillWidth: win.compact
                 text: "Sincronizar (" + lem.pendingReports + ")"
                 Accessible.name: "Sincronizar. " + lem.pendingReports + " reports pendentes"
@@ -2468,9 +2455,82 @@ ApplicationWindow {
         }
     }
     ActionSheet {
+        id: navMenu
+        objectName: "navigationMenu"
+        heading: "Menu"
+        panelWidth: Math.min(720, win.width)
+        columns: availableWidth >= 540 ? 2 : 1
+        ActionGroup {
+            visible: !!lem.user.id
+            heading: "Trabalho no terreno"
+            spacing: 5
+            TaskRow {
+                objectName: "ordersDestination"
+                text: "Ordens de trabalho (OTs)"
+                description: "Consultar tarefas, prazos e rotas"
+                current: win.page === "orders"
+                onClicked: { navMenu.close(); win.page = "orders"; }
+            }
+            TaskRow {
+                objectName: "correctiveDestination"
+                text: "Corretivas"
+                description: "Consultar ou abrir pedidos de reparação"
+                current: win.page === "interventions" && jobsPage.origin === "menu" && jobsPage.corrective
+                enabled: !lem.busy && !jobsPage.saving
+                onClicked: { navMenu.close(); win.showJobs("corrective"); }
+            }
+            TaskRow {
+                objectName: "commissioningDestination"
+                text: "Comissionamentos"
+                description: "Registar a entrada em serviço de um PCVE"
+                current: win.page === "interventions" && jobsPage.origin === "menu" && !jobsPage.corrective
+                enabled: !lem.busy && !jobsPage.saving
+                onClicked: { navMenu.close(); win.showJobs("commissioning"); }
+            }
+        }
+        ActionGroup {
+            visible: !!lem.user.id
+            heading: lem.user.role === "admin" ? "Consulta e gestão" : "Consulta e conta"
+            spacing: 5
+            TaskRow {
+                objectName: "contractsDestination"
+                text: "Contratos"
+                description: "Preventivas e corretivas por contrato"
+                current: win.inContractMenu
+                visible: win.canBrowseContracts
+                enabled: !lem.busy
+                onClicked: { navMenu.close(); win.page = "contracts"; }
+            }
+            TaskRow {
+                objectName: "pcveCatalogueMenuItem"
+                text: "PCVEs"
+                description: "Pesquisar postos de carregamento por ID ou morada"
+                current: win.inPcveMenu
+                enabled: !lem.busy
+                onClicked: { navMenu.close(); win.page = "pcves"; }
+            }
+            TaskRow {
+                objectName: "managementDestination"
+                text: "Gestão"
+                description: "Contratos, importações e acessos"
+                current: win.inManagement
+                visible: lem.user.role === "admin"
+                enabled: !lem.busy && !jobsPage.saving
+                onClicked: { navMenu.close(); win.openManagement(); }
+            }
+            TaskRow {
+                text: "Conta e ligação"
+                description: "Sessão, servidor e definições"
+                enabled: accountControl.enabled
+                onClicked: { navMenu.close(); win.openAccount(); }
+            }
+        }
+    }
+    ActionSheet {
         id: reportMenu
         objectName: "reportMenu"
         heading: "Opções do report"
+        contextLabel: (win.reportData.identifier || "")
         panelWidth: win.width > 640 ? 640 : win.width
         columns: win.width > 640 ? 2 : 1
         ActionGroup {
@@ -2514,7 +2574,7 @@ ApplicationWindow {
                 id: exportBundleAction
                 objectName: "exportBundleAction"
                 visible: !!win.reportData.id && win.reportData.status === "closed"
-                text: "PDF + evidências (ZIP)"
+                text: "Exportar PDF e evidências (ZIP)"
                 enabled: !!win.reportData.id && win.reportData.status === "closed" && !lem.busy
                 onClicked: {
                     reportMenu.close();
@@ -3860,16 +3920,18 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         Layout.fillWidth: true
                     }
-                    UiButton {
+                    TaskRow {
                         visible: !!lem.user.id
                         text: "Corretivas"
-                        Layout.fillWidth: true
+                        description: "Consultar pedidos ou registar uma avaria"
+                        enabled: !jobsPage.saving
                         onClicked: win.showStationJobs("corrective", pcveDetailsDialog.station)
                     }
-                    UiButton {
+                    TaskRow {
                         visible: !!lem.user.id
                         text: "Comissionamentos"
-                        Layout.fillWidth: true
+                        description: "Consultar ou registar a entrada em serviço"
+                        enabled: !jobsPage.saving
                         onClicked: win.showStationJobs("commissioning", pcveDetailsDialog.station)
                     }
                     Repeater {
@@ -4867,8 +4929,27 @@ ApplicationWindow {
             }
         }
     }
+    component AccountSection: TaskRow {
+        width: parent.width
+        disclosure: true
+        expanded: loginDialog.section === this
+        onClicked: loginDialog.showSection(expanded ? null : this)
+    }
     Dialog {
         id: loginDialog
+        property Item section: null
+        function showSection(row) {
+            Qt.inputMethod.hide();
+            section = row;
+            // Collapsing the previous section changes the position of this row.
+            Qt.callLater(function() {
+                if (!visible || !row || section !== row) return;
+                loginForm.forceLayout();
+                loginScroll.cancelFlick();
+                loginScroll.contentY = Math.max(0, Math.min(row.y, loginScroll.contentHeight - loginScroll.height));
+            });
+        }
+        onAboutToShow: loginScroll.contentY = 0
         objectName: "accountDialog"
         property string documentError: ""
         property string signOutError: ""
@@ -4893,7 +4974,26 @@ ApplicationWindow {
         }
         modal: true
         title: "Conta e ligação"
+        header: RowLayout {
+            UiLabel {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                text: loginDialog.title
+                font.pixelSize: 20
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+            UiIconButton {
+                objectName: "accountClose"
+                Layout.rightMargin: 8
+                Layout.topMargin: 6
+                text: "Fechar"
+                symbol: "close"
+                onClicked: loginDialog.close()
+            }
+        }
         onClosed: {
+            section = null;
             passwordField.clear();
             if (chooseMicrosoftAccount)
                 emailField.clear();
@@ -4906,9 +5006,9 @@ ApplicationWindow {
         }
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(win.width - 24, 440)
-        padding: 16
-        height: Math.min(win.height - 32, 600)
+        width: Math.min(win.width - win.SafeArea.margins.left - win.SafeArea.margins.right - 24, 460)
+        padding: 14
+        height: Math.min(win.height - win.SafeArea.margins.top - win.SafeArea.margins.bottom - 24, 680)
         contentItem: Flickable {
             id: loginScroll
             onHeightChanged: if (loginDialog.signOutError) Qt.callLater(loginDialog.revealSignOutError)
@@ -4928,76 +5028,30 @@ ApplicationWindow {
                 width: Math.max(0, loginScroll.width - loginScrollbar.width)
                 spacing: 8
                 UiLabel {
-                    objectName: "interfaceRevisionLabel"
-                    visible: win.debugToolsEnabled
-                    text: "Interface R1 · " + win.interfaceRevision
-                    wrapMode: Text.Wrap
-                    width: parent.width
-                }
-                UiButton {
-                    objectName: "openScrollDiagnosticButton"
-                    visible: win.debugToolsEnabled
-                    text: "Diagnóstico da página"
-                    width: parent.width
-                    onClicked: {
-                        if (!win.capturedPageDiagnostic)
-                            win.capturePageDiagnostic();
-                        scrollDiagnosticDialog.open();
-                    }
-                }
-                UiLabel {
-                    text: "Lem • Versão " + Qt.application.version
-                    color: win.mutedInk
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                }
-                CheckBox {
-                    visible: win.debugToolsEnabled && !!win.updater
-                    text: "Incluir pré-releases"
-                    checked: win.updater ? win.updater.includePre : false
-                    onToggled: win.updater.includePre = checked
-                }
-                UiLabel {
-                    text: "Canal: " + (win.updater && win.updater.includePre ? "Releases e pré-releases" : "Releases")
-                    color: win.mutedInk
-                }
-                CheckBox {
-                    text: "Lembretes semanais de atualização"
-                    checked: win.updater ? win.updater.weekly : true
-                    onToggled: win.updater.weekly = checked
-                }
-                UiButton {
-                    objectName: "checkForUpdatesButton"
-                    text: win.updater && win.updater.checking ? "A procurar atualizações…" : "Procurar atualizações"
-                    width: parent.width
-                    enabled: !!win.updater && win.updater.supported && !win.updater.checking
-                    onClicked: {
-                        loginDialog.manualUpdateCheck = true;
-                        win.updater.refresh();
-                    }
-                }
-                UiLabel {
-                    objectName: "updateCheckResult"
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    visible: text.length > 0
+                    id: accountSessionStatus
+                    color: win.ink
+                    padding: 10
+                    background: Rectangle { radius: 8; color: win.brandTint }
                     text: {
-                        if (!win.updater || !win.updater.supported)
-                            return "As atualizações pelo GitHub estão indisponíveis nesta plataforma.";
-                        if (!loginDialog.manualUpdateCheck || win.updater.checking) return "";
-                        if (!win.updater.lastCheckSucceeded)
-                            return "Não foi possível consultar o GitHub. Verifique a ligação e tente novamente.";
-                        if (win.releaseNotice.version)
-                            return "Versão disponível: " + win.releaseNotice.version;
-                        if (win.releaseNotice.warning) return "";
-                        return "Não há uma versão mais recente para este dispositivo no canal selecionado.";
+                        if (accountControl.demoSession) return "Demonstração local · dados fictícios";
+                        if (lem.sessionPending) return "Sessão guardada · por validar";
+                        if (!lem.user.id) return "Sem sessão iniciada";
+                        const name = lem.user.name || lem.user.email || "";
+                        if (!lem.authenticated) return "Conta local · " + name;
+                        const role = lem.user.role === "admin" ? "Administrador" : "Técnico";
+                        return name + " · " + role + (lem.user.name && lem.user.email ? "\n" + lem.user.email : "");
                     }
-                }
-                UiButton {
-                    text: "Ver atualização"
-                    visible: !!(win.releaseNotice.version || win.releaseNotice.warning)
+                    font.bold: true
+                    wrapMode: Text.Wrap
                     width: parent.width
-                    onClicked: versionDialog.open()
+                }
+                UiLabel {
+                    id: accountOfflineNote
+                    visible: !accountControl.demoSession && !lem.authenticated && !!lem.user.id
+                    text: lem.sessionPending ? "Os dados locais continuam disponíveis. A app valida a sessão quando consegue ligar ao servidor."
+                                             : "Pode trabalhar com os dados guardados neste dispositivo. Entre para sincronizar."
+                    wrapMode: Text.Wrap
+                    width: parent.width
                 }
                 UiLabel {
                     id: accountVersionStatus
@@ -5008,48 +5062,6 @@ ApplicationWindow {
                     font.bold: true
                     wrapMode: Text.Wrap
                     width: parent.width
-                }
-                UiLabel {
-                    id: accountSessionStatus
-                    text: lem.authenticated ? "Sessão iniciada: " + (lem.user.name || "") + (lem.user.role === "admin" ? " • Administrador" : " • Técnico") + "\n" + (lem.user.email || "")
-                          : lem.sessionPending ? "Sessão guardada · por validar" : "Sem sessão iniciada"
-                    font.bold: true
-                    wrapMode: Text.Wrap
-                    width: parent.width
-                }
-                UiLabel {
-                    id: accountOfflineNote
-                    visible: !lem.authenticated && !!lem.user.id
-                    text: lem.sessionPending ? "Os dados locais continuam disponíveis. A app valida a sessão quando consegue ligar ao servidor."
-                                             : "Existem dados locais desta conta, mas é necessário entrar para comunicar com o servidor."
-                    wrapMode: Text.Wrap
-                    width: parent.width
-                }
-                UiLabel {
-                    text: "Ligação ao servidor"
-                    font.bold: true
-                    color: win.brandPrimary
-                    topPadding: 12
-                }
-                UiTextField {
-                    id: serverField
-                    implicitHeight: win.touchHeight
-                    objectName: "serverField"
-                    Accessible.name: "Servidor HTTPS"
-                    text: lem.server
-                    width: parent.width
-                    selectByMouse: true
-                }
-                UiButton {
-                    objectName: "defaultServerButton"
-                    text: "Usar servidor Lem"
-                    width: parent.width
-                    enabled: !win.networkActivity
-                    onClicked: {
-                        win.recordDebugTap();
-                        lem.useDefaultServer();
-                        serverField.text = lem.server;
-                    }
                 }
                 Column {
                     visible: !lem.authenticated
@@ -5087,11 +5099,13 @@ ApplicationWindow {
                         echoMode: TextInput.Password
                     }
                     UiLabel {
+                        visible: !lem.user.id
                         text: "Os dados descarregados e os rascunhos ficam disponíveis neste dispositivo sem rede."
                         wrapMode: Text.Wrap
                         width: parent.width
                     }
                     UiButton {
+                        objectName: "signInButton"
                         primary: true
                         implicitHeight: win.touchHeight
                         text: lem.waitingForMicrosoft ? "Cancelar entrada"
@@ -5140,6 +5154,7 @@ ApplicationWindow {
                 }
                 UiButton {
                     implicitHeight: win.touchHeight
+                    width: parent.width
                     text: "Ver demonstração local"
                     objectName: "localDemoButton"
                     visible: win.debugToolsEnabled
@@ -5162,7 +5177,10 @@ ApplicationWindow {
                 }
                 UiButton {
                     implicitHeight: win.touchHeight
-                    text: "Terminar sessão"
+                    width: parent.width
+                    destructive: true
+                    text: accountControl.demoSession ? "Sair da demonstração" :
+                          lem.authenticated || lem.sessionPending ? "Terminar sessão" : "Sair da conta local"
                     enabled: !win.networkActivity
                     visible: !!lem.user.id
                     onClicked: {
@@ -5184,67 +5202,202 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                 }
                 UiLabel {
-                    id: legalSection
-                    text: "Documentos legais · " + (win.legalRevision.version || "")
-                    font.bold: true
-                    color: win.brandPrimary
-                    topPadding: 12
-                }
-                UiButton {
-                    text: "Ver Termos de Utilização"
-                    width: parent.width
-                    onClicked: loginDialog.documentError = lem.openLegalDocument("terms")
-                }
-                UiButton {
-                    text: "Ver Aviso de Privacidade"
-                    width: parent.width
-                    onClicked: loginDialog.documentError = lem.openLegalDocument("privacy")
-                }
-                UiLabel {
-                    text: win.legalRevision.summary || ""
-                    width: parent.width
+                    visible: !!text
+                    text: lem.message
+                    color: win.mutedInk
                     wrapMode: Text.Wrap
-                }
-                UiButton {
-                    visible: win.legalNoticePending
-                    text: "Marcar aviso como visto"
                     width: parent.width
-                    onClicked: {
-                        const seen = Object.assign({}, legalNotices.seen);
-                        seen[win.legalReaderKey] = win.legalRevisionKey;
-                        legalNotices.seen = seen;
-                        legalNotices.sync();
+                }
+                AccountSection {
+                    id: serverSection
+                    objectName: "serverSection"
+                    text: "Ligação ao servidor"
+                    description: expanded ? "" : serverField.text.replace(/^https:\/\//, "")
+                }
+                Column {
+                    visible: serverSection.expanded
+                    width: parent.width
+                    spacing: 8
+                    UiLabel {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "Só altere este endereço por indicação do administrador. A entrada usa o servidor indicado."
+                    }
+                    UiTextField {
+                        id: serverField
+                        implicitHeight: win.touchHeight
+                        objectName: "serverField"
+                        onVisibleChanged: if (visible && !activeFocus) cursorPosition = 0
+                        Accessible.name: "Servidor HTTPS"
+                        text: lem.server
+                        width: parent.width
+                        selectByMouse: true
+                    }
+                    UiButton {
+                        objectName: "defaultServerButton"
+                        text: "Usar servidor Lem"
+                        width: parent.width
+                        enabled: !win.networkActivity
+                        onClicked: {
+                            win.recordDebugTap();
+                            lem.useDefaultServer();
+                            serverField.text = lem.server;
+                        }
+                    }
+                }
+                AccountSection {
+                    id: legalSection
+                    objectName: "legalSection"
+                    text: "Termos e privacidade"
+                    description: win.legalNoticePending ? "Novo aviso por consultar" : "Documentos legais · " + (win.legalRevision.version || "")
+                }
+                Column {
+                    visible: legalSection.expanded
+                    width: parent.width
+                    spacing: 8
+                    UiButton {
+                        text: "Ver Termos de Utilização"
+                        width: parent.width
+                        onClicked: loginDialog.documentError = lem.openLegalDocument("terms")
+                    }
+                    UiButton {
+                        text: "Ver Aviso de Privacidade"
+                        width: parent.width
+                        onClicked: loginDialog.documentError = lem.openLegalDocument("privacy")
+                    }
+                    UiLabel {
+                        text: win.legalRevision.summary || ""
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                    }
+                    UiButton {
+                        visible: win.legalNoticePending
+                        text: "Marcar aviso como visto"
+                        width: parent.width
+                        onClicked: {
+                            const seen = Object.assign({}, legalNotices.seen);
+                            seen[win.legalReaderKey] = win.legalRevisionKey;
+                            legalNotices.seen = seen;
+                            legalNotices.sync();
+                        }
+                    }
+                    UiLabel {
+                        visible: loginDialog.documentError.length > 0
+                        text: loginDialog.documentError
+                        color: win.danger
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                    }
+                }
+                AccountSection {
+                    id: dataSection
+                    objectName: "dataSection"
+                    text: "Dados neste dispositivo"
+                    description: lem.photoCacheMB.toFixed(1) + " MB de fotografias locais"
+                }
+                Column {
+                    visible: dataSection.expanded
+                    width: parent.width
+                    spacing: 8
+                    UiLabel {
+                        text: "Fotografias locais: " + lem.photoCacheMB.toFixed(1) + " MB • os rascunhos e envios pendentes são protegidos na limpeza."
+                        wrapMode: Text.Wrap
+                        width: parent.width
+                    }
+                    UiButton {
+                        objectName: "clearLocalCopiesButton"
+                        text: "Limpar cópias locais"
+                        width: parent.width
+                        enabled: !win.networkActivity
+                        onClicked: clearLocalCopiesDialog.open()
+                    }
+                }
+                AccountSection {
+                    id: updatesSection
+                    objectName: "updatesSection"
+                    text: "Atualizações"
+                    description: "Versão " + Qt.application.version + (win.releaseNotice.version ? " · Atualização disponível" : "")
+                }
+                Column {
+                    visible: updatesSection.expanded
+                    width: parent.width
+                    spacing: 8
+                    UiLabel {
+                        text: "Lem • Versão " + Qt.application.version
+                        color: win.mutedInk
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                    }
+                    CheckBox {
+                        visible: win.debugToolsEnabled && !!win.updater
+                        text: "Incluir pré-releases"
+                        checked: win.updater ? win.updater.includePre : false
+                        onToggled: win.updater.includePre = checked
+                    }
+                    UiLabel {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: "Canal: " + (win.updater && win.updater.includePre ? "Releases e pré-releases" : "Releases")
+                        color: win.mutedInk
+                    }
+                    CheckBox {
+                        width: parent.width
+                        text: "Lembretes semanais"
+                        Accessible.name: "Lembretes semanais de atualização"
+                        checked: win.updater ? win.updater.weekly : true
+                        onToggled: win.updater.weekly = checked
+                    }
+                    UiButton {
+                        objectName: "checkForUpdatesButton"
+                        text: win.updater && win.updater.checking ? "A procurar atualizações…" : "Procurar atualizações"
+                        width: parent.width
+                        enabled: !!win.updater && win.updater.supported && !win.updater.checking
+                        onClicked: {
+                            loginDialog.manualUpdateCheck = true;
+                            win.updater.refresh();
+                        }
+                    }
+                    UiLabel {
+                        objectName: "updateCheckResult"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        visible: text.length > 0
+                        text: {
+                            if (!win.updater || !win.updater.supported)
+                                return "As atualizações pelo GitHub estão indisponíveis nesta plataforma.";
+                            if (!loginDialog.manualUpdateCheck || win.updater.checking) return "";
+                            if (!win.updater.lastCheckSucceeded)
+                                return "Não foi possível consultar o GitHub. Verifique a ligação e tente novamente.";
+                            if (win.releaseNotice.version)
+                                return "Versão disponível: " + win.releaseNotice.version;
+                            if (win.releaseNotice.warning) return "";
+                            return "Não há uma versão mais recente para este dispositivo no canal selecionado.";
+                        }
+                    }
+                    UiButton {
+                        text: "Ver atualização"
+                        visible: !!(win.releaseNotice.version || win.releaseNotice.warning)
+                        width: parent.width
+                        onClicked: versionDialog.open()
                     }
                 }
                 UiLabel {
-                    visible: loginDialog.documentError.length > 0
-                    text: loginDialog.documentError
-                    color: win.danger
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                }
-                UiLabel {
-                    text: "Dados neste dispositivo"
-                    font.bold: true
-                    color: win.brandPrimary
-                    topPadding: 12
-                }
-                UiLabel {
-                    text: "Fotografias locais: " + lem.photoCacheMB.toFixed(1) + " MB • os rascunhos e envios pendentes são protegidos na limpeza."
+                    objectName: "interfaceRevisionLabel"
+                    visible: win.debugToolsEnabled
+                    text: "Interface R1 · " + win.interfaceRevision
                     wrapMode: Text.Wrap
                     width: parent.width
                 }
                 UiButton {
-                    objectName: "clearLocalCopiesButton"
-                    text: "Limpar cópias locais"
+                    objectName: "openScrollDiagnosticButton"
+                    visible: win.debugToolsEnabled
+                    text: "Diagnóstico da página"
                     width: parent.width
-                    enabled: !win.networkActivity
-                    onClicked: clearLocalCopiesDialog.open()
-                }
-                UiLabel {
-                    text: lem.message
-                    wrapMode: Text.Wrap
-                    width: parent.width
+                    onClicked: {
+                        if (!win.capturedPageDiagnostic)
+                            win.capturePageDiagnostic();
+                        scrollDiagnosticDialog.open();
+                    }
                 }
                 UiButton {
                     text: "Fechar"
@@ -5699,6 +5852,61 @@ ApplicationWindow {
         // strips on screen even when their overlaid controls were fully hidden.
         anchors.leftMargin: win.pageInset
         anchors.rightMargin: win.pageInset
+        ScrollView {
+            anchors.fill: parent
+            anchors.bottomMargin: win.pageBottomInset
+            id: welcomePage
+            visible: win.page === "catalog" && !lem.user.id
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                width: welcomePage.availableWidth
+                spacing: 12
+                Image {
+                    Layout.topMargin: Math.min(64, win.height * .06)
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 96
+                    Layout.preferredHeight: 84
+                    visible: win.height >= 540
+                    source: win.logoSource
+                    fillMode: Image.PreserveAspectFit
+                }
+                UiLabel {
+                    Layout.topMargin: 12
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Bem-vindo à Lem"
+                    font.pixelSize: 24
+                    font.bold: true
+                }
+                UiLabel {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 420
+                    Layout.alignment: Qt.AlignHCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: "Entre na sua conta para consultar ordens de trabalho, encontrar um PCVE ou preencher um report."
+                }
+                UiButton {
+                    objectName: "welcomeSignIn"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 420
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Entrar"
+                    primary: true
+                    enabled: accountControl.enabled
+                    onClicked: win.openAccount()
+                }
+                UiButton {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 420
+                    Layout.alignment: Qt.AlignHCenter
+                    text: win.legalNoticePending ? "Novos documentos legais · Consultar" : "Termos e privacidade"
+                    wrapText: true
+                    implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 16)
+                    onClicked: win.openLegalNotice()
+                }
+            }
+        }
         ListView {
             id: directoryList
             visible: win.page === "contracts" && win.canBrowseContracts
@@ -5751,13 +5959,12 @@ ApplicationWindow {
                 const text = row.record.name + " " + (row.record.company || "");
                 return (!family || row.family === family) && text.toLowerCase().includes(query);
             })
-            delegate: UiButton {
+            delegate: TaskRow {
                 required property var modelData
                 width: ListView.view.width
-                text: modelData.record.name + "\n" + (modelData.family === "corrective" ? "Corretivas" : "Preventivas")
-                enabled: !lem.busy
-                implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 16)
-                contentItem: UiLabel { text: parent.text; textFormat: Text.PlainText; wrapMode: Text.Wrap }
+                text: modelData.record.name
+                description: modelData.family === "corrective" ? "Corretivas · Ver pedidos" : "Preventivas · Ver PCVEs e reports"
+                enabled: !lem.busy && !jobsPage.saving
                 onClicked: {
                     const contract = modelData.record;
                     if (modelData.family === "preventive") {
@@ -5781,7 +5988,7 @@ ApplicationWindow {
         ScrollChrome {
             id: contractChrome
             objectName: "contractChrome"
-            visible: win.page === "catalog" || win.page === "admin"
+            visible: (win.page === "catalog" && !!lem.user.id) || (win.page === "admin" && adminArea.currentIndex >= 0)
             RowLayout {
                 Layout.fillWidth: true
                 UiComboBox {
@@ -5828,7 +6035,7 @@ ApplicationWindow {
         }
         Item {
             id: catalogPage
-            visible: win.page === "catalog"
+            visible: win.page === "catalog" && !!lem.user.id
             anchors.fill: parent
             readonly property bool shortLayout: win.androidCamera && win.height <= 420
             // The overlay grows again in portrait. Keep the first ID below it
@@ -6128,7 +6335,10 @@ ApplicationWindow {
             controller: lem
             onOpenReport: (target, rid) => win.openCatalogReport(target, rid, {intervention: true, userId: lem.user.id})
             onOpenNotes: (id, externalId) => contractNotesDialog.showFor(id, id, externalId, false)
-            onOpenOrder: id => { win.page = "orders"; orderPage.choose(id); }
+            onOpenOrder: id => {
+                win.page = "orders";
+                orderPage.choose(id, true);
+            }
         }
         WorkOrders {
             id: orderPage
@@ -6138,6 +6348,9 @@ ApplicationWindow {
             // The footer overlays the viewport. Keep the last order action reachable.
             anchors.bottomMargin: win.pageBottomInset
             controller: lem
+            onLeavePage: fromJob => {
+                win.page = fromJob && jobsPage.job ? "interventions" : win.homePage;
+            }
             onOpenReport: (target, rid) => win.openCatalogReport(target, rid, {order: true, userId: lem.user.id})
         }
         Item {
@@ -7248,27 +7461,77 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.max(0, win.pageTopInset - parent.spacing)
                     }
-                    UiComboBox {
+                    RowLayout {
+                        Layout.fillWidth: true
+                        UiLabel {
+                            text: "Gestão"
+                            font.pixelSize: 23
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
+                        UiButton {
+                            objectName: "managementBack"
+                            text: adminArea.currentIndex < 0 ? "Voltar" : "Áreas de gestão"
+                            onClicked: win.navigateBack()
+                        }
+                    }
+                    GridLayout {
                         id: adminArea
                         objectName: "adminArea"
                         Layout.fillWidth: true
-                        implicitHeight: win.touchHeight
-                        model: ["Contratos de preventivas", "Importar / formato dos reports", "Contas e acessos", "Contratos de corretivas"]
-                        Accessible.name: "Área de gestão"
-                        onActivated: {
-                            if (currentIndex === 3) {
-                                jobsPage.list("corrective");
-                                jobsPage.origin = "admin";
-                                jobsPage.mode = "contracts";
-                                jobsPage.coverage = [];
-                                win.page = "interventions";
-                                lem.loadCorrectiveContracts("");
-                                currentIndex = 0;
-                            }
+                        visible: currentIndex < 0
+                        columns: width >= 660 ? 2 : 1
+                        uniformCellWidths: true
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        property int currentIndex: -1
+                        function select(index) {
+                            Qt.inputMethod.hide();
+                            currentIndex = index;
                             adminScroll.cancelFlick();
                             adminScroll.contentY = 0;
                             win.resetScrollChrome();
                         }
+                        TaskRow {
+                            objectName: "managePreventive"
+                            text: "Contratos de preventivas"
+                            description: "Criar ou alterar contratos e gerir os IDs dos PCVEs"
+                            onClicked: adminArea.select(0)
+                        }
+                        TaskRow {
+                            objectName: "manageCorrective"
+                            text: "Contratos de corretivas"
+                            description: "Definir a validade e os PCVEs abrangidos"
+                            enabled: !jobsPage.saving
+                            onClicked: {
+                                jobsPage.list("corrective");
+                                jobsPage.origin = "admin";
+                                jobsPage.mode = "contracts";
+                                jobsPage.coverage = [];
+                                jobsPage.coverageReady = false;
+                                win.page = "interventions";
+                                if (lem.authenticated) lem.loadCorrectiveContracts("");
+                            }
+                        }
+                        TaskRow {
+                            objectName: "managePresentation"
+                            text: "Importação e reports"
+                            description: "Importar um Excel de preventivas ou escolher a entidade e os logótipos"
+                            onClicked: adminArea.select(1)
+                        }
+                        TaskRow {
+                            objectName: "manageAccounts"
+                            text: "Contas e acessos"
+                            description: "Criar contas e atribuir técnicos a um contrato"
+                            onClicked: adminArea.select(2)
+                        }
+                    }
+                    UiLabel {
+                        Layout.fillWidth: true
+                        visible: adminArea.currentIndex >= 0 && !contractBox.selectedId
+                        text: "Escolha um contrato no topo para trabalhar com os respetivos dados e acessos."
+                        wrapMode: Text.Wrap
+                        color: win.mutedInk
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -7315,20 +7578,23 @@ ApplicationWindow {
                         }
                         UiLabel {
                             text: "Contratos de preventivas"
-                            font.pixelSize: 23
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 19
                             font.bold: true
                         }
-                        Flow {
+                        GridLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            spacing: 8
+                            columns: width >= 560 ? 2 : 1
+                            uniformCellWidths: true
                             visible: lem.authenticated && lem.user.role === "admin"
-                            UiButton {
+                            TaskButton {
                                 text: "Modificar contrato"
                                 enabled: !win.networkActivity && !!contractBox.selectedId && !preventiveForm.original
                                 onClicked: preventiveForm.startEdit()
                             }
-                            UiButton {
+                            TaskButton {
                                 objectName: "manageContractIds"
                                 text: "Gerir IDs do contrato"
                                 enabled: !win.networkActivity && !!contractBox.selectedId
@@ -7337,8 +7603,9 @@ ApplicationWindow {
                                     contractIdsDialog.open();
                                 }
                             }
-                            UiButton {
+                            TaskButton {
                                 objectName: "deleteContractButton"
+                                destructive: true
                                 text: "Apagar contrato selecionado"
                                 enabled: !win.networkActivity && contractBox.currentIndex >= 0 && !!lem.contractId()
                                 onClicked: {
@@ -7349,7 +7616,7 @@ ApplicationWindow {
                                     deleteContractDialog.open();
                                 }
                             }
-                            UiButton {
+                            TaskButton {
                                 objectName: "deletedContractsButton"
                                 text: "Recuperar contratos"
                                 enabled: !win.networkActivity
@@ -7436,12 +7703,6 @@ ApplicationWindow {
                             text: "Formato dos reports e importação"
                             font.pixelSize: 19
                             font.bold: true
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                        }
-                        UiLabel {
-                            text: "O formato Stations usa a primeira linha como cabeçalho e importa automaticamente as colunas previstas. Confira todos os carregadores e os respetivos dados antes de confirmar. Linhas inválidas bloqueiam a importação."
                             wrapMode: Text.Wrap
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -7534,6 +7795,7 @@ ApplicationWindow {
                         }
                         UiButton {
                             objectName: "saveReportPresentation"
+                            primary: true
                             Layout.fillWidth: true
                             text: reportIssuer.saveState.state === "saving" ? "A guardar e confirmar…" : "Guardar formato dos reports"
                             enabled: lem.canSaveReportPresentation
@@ -7546,6 +7808,19 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             color: "#9a5900"
+                        }
+                        UiLabel {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 12
+                            text: "Importar carregadores"
+                            font.pixelSize: 19
+                            font.bold: true
+                        }
+                        UiLabel {
+                            text: "O formato Stations usa a primeira linha como cabeçalho. Verifique os dados antes de confirmar a importação."
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                         }
                         UiButton {
                             implicitHeight: win.touchHeight
@@ -7569,7 +7844,7 @@ ApplicationWindow {
                         spacing: 12
                         visible: adminArea.currentIndex === 2
                         UiLabel {
-                            text: "Contas e acesso ao contrato"
+                            text: "Criar conta"
                             font.pixelSize: 19
                             font.bold: true
                             Layout.topMargin: 16
@@ -7641,6 +7916,7 @@ ApplicationWindow {
                         }
                         UiButton {
                             objectName: "createUserButton"
+                            primary: true
                             implicitHeight: win.touchHeight
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
@@ -7650,6 +7926,20 @@ ApplicationWindow {
                                 lem.createUser(newEmail.text, newName.text, newPassword.text, newUserRole.currentIndex === 1 ? "admin" : "tech");
                                 newPassword.clear();
                             }
+                        }
+                        UiLabel {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 12
+                            wrapMode: Text.Wrap
+                            text: "Gerir acessos"
+                            font.pixelSize: 19
+                            font.bold: true
+                        }
+                        UiLabel {
+                            Layout.fillWidth: true
+                            visible: !!contractBox.selectedName
+                            text: "Escolha quem terá acesso a " + contractBox.selectedName + "."
+                            wrapMode: Text.Wrap
                         }
                         UiButton {
                             implicitHeight: win.touchHeight

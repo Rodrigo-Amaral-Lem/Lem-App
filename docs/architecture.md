@@ -14,7 +14,9 @@ copy is not a durable edit.
 | [LemOffline.cpp](../app/src/LemOffline.cpp) | Journals, synchronization, acknowledgements, conflicts and independent copies |
 | [LemInterventions.cpp](../app/src/LemInterventions.cpp) | Corrective contracts and station jobs, direct assignments and offline access to the report for a particular visit |
 | [LemReportGroups.cpp](../app/src/LemReportGroups.cpp) | Scoped QVE/measurement copying, signature drawing/photo import and multi-file evidence |
-| [Main.qml](../app/qml/Main.qml) | Pages, controls, group tabs, review dialogs and evidence actions |
+| [Main.qml](../app/qml/Main.qml) | Role-aware destinations, account sections, management areas, report actions and return paths |
+| [TaskRow.qml](../app/qml/TaskRow.qml) and [TaskButton.qml](../app/qml/TaskButton.qml) | Whole-row navigation, expandable settings and wrapping action labels |
+| [WorkOrders.qml](../app/qml/WorkOrders.qml) and [Interventions.qml](../app/qml/Interventions.qml) | Order filtering and planning, station selection and request details. Opening an order from a request preserves the return destination. |
 | [ReportPdf.cpp](../app/src/ReportPdf.cpp) | Native Qt painting bridge for the common PDF layout and local evidence |
 | [Checklist.h](../app/src/Checklist.h), [Measurements.h](../app/src/Measurements.h) | Connector questions, editable-v6 corrections, measurement formatting and validation |
 | [AppStorage.h](../app/src/AppStorage.h), [SafeStorage.h](../app/src/SafeStorage.h) | Storage migration, scoped paths and private-file safeguards |

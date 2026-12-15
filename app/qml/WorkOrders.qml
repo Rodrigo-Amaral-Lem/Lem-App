@@ -5,31 +5,7 @@ import QtQuick.Layouts
 
 ScrollView {
     id: page
-    component OrderButton: Button {
-        id: button
-        property bool primary: false
-        property bool subtle: false
-        implicitHeight: Math.max(48, contentItem.implicitHeight + 12)
-        leftPadding: 12
-        rightPadding: 12
-        contentItem: Text {
-            text: button.text
-            color: !button.enabled ? "#67767b" : button.primary ? "white" : button.subtle ? "#006875" : "#20353c"
-            font: button.font
-            wrapMode: Text.Wrap
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            implicitWidth: button.subtle ? 48 : 78
-            radius: 6
-            color: !button.enabled ? "#eef1f2" : button.primary ? (button.down ? "#005e6a" : "#007383") :
-                   button.down ? "#d6ecea" : button.subtle ? "transparent" : "white"
-            border.color: button.activeFocus ? "#007d83" : "#a2b3b9"
-            border.width: button.activeFocus ? 2 : button.subtle || button.primary ? 0 : 1
-        }
-    }
-    component DirectionButton: OrderButton {
+    component DirectionButton: TaskButton {
         id: directionButton
         property bool pointsUp: false
         subtle: true
@@ -79,9 +55,20 @@ ScrollView {
     }
     required property var controller
     signal openReport(string target, string report)
+    signal leavePage(bool fromJob)
+    property bool fromJob: false
     readonly property bool admin: controller.user.role === "admin"
     readonly property var orders: controller.workOrders || []
     property bool showUnfollowed: false
+    property bool choosingTasks: false
+    readonly property var matches: {
+        if (mode !== "list") return []
+        const query = orderSearch.text.trim().toLowerCase()
+        if (!query) return listedOrders
+        return listedOrders.filter(order => order.code.toLowerCase().includes(query)
+            || order.technicians.some(person => (person.name || "").toLowerCase().includes(query))
+            || order.items.some(item => taskLabel(item).toLowerCase().includes(query)))
+    }
     readonly property var listedOrders: !admin ? orders : orders.filter(order =>
         showUnfollowed ? !order.following :
         order.following || (order.technicians || []).some(technician => technician.id === owner))
@@ -107,7 +94,20 @@ ScrollView {
     property string searchTerm: ""
     readonly property var candidates: controller.workCandidates || []
     readonly property string owner: controller.user.id || ""
-    onOwnerChanged: { mode = "list"; showUnfollowed = false; selectedId = ""; plan = {}; editBase = null; planConflicts = []; targets = []; technicians = []; invalidId = ""; expanded = ""; }
+    onOwnerChanged: {
+        if (orderSearch) orderSearch.clear()
+        mode = "list"
+        showUnfollowed = false
+        fromJob = false
+        selectedId = ""
+        plan = {}
+        editBase = null
+        planConflicts = []
+        targets = []
+        technicians = []
+        invalidId = ""
+        expanded = ""
+    }
     onOrdersChanged: if (mode === "detail" && selectedId && !orders.some(o => o.id === selectedId)) {
         selectedId = "";
         mode = "list";
@@ -118,6 +118,13 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
     function goBack() {
+        if (mode === "list" || (mode === "detail" && fromJob && !controller.savingOrder)) {
+            const returnToJob = mode === "detail"
+            fromJob = false
+            mode = "list"
+            leavePage(returnToJob)
+            return
+        }
         if (mode === "route") {
             if (controller.savingOrder) return
             if (routePlanner.dirty || routePlanner.edited) {
@@ -128,7 +135,12 @@ ScrollView {
         }
         if (!controller.savingOrder) mode = mode === "edit" && selectedId ? "detail" : "list"
     }
-    function choose(id) { selectedId = id; mode = "detail"; }
+    function choose(id, linked = false) {
+        Qt.inputMethod.hide()
+        fromJob = linked
+        selectedId = id
+        mode = "detail"
+    }
     function edit(order) {
         controller.refreshOrders(true)
         plan = order ? {id: order.id, revision: order.revision} : {id: controller.newOrderId(), revision: 0}
@@ -141,7 +153,14 @@ ScrollView {
         startTime.text = order ? (order.start_time || "00:00") : "08:00"
         dueTime.text = order ? (order.due_time || "23:59") : "18:00"
         search.text = ""
+        choosingTasks = false
         mode = "edit"
+    }
+    function addTarget(item) {
+        targets = targets.concat([item])
+        Qt.inputMethod.hide()
+        choosingTasks = false
+        search.clear()
     }
     function technicianIds(order) {
         return order.technicians.filter(t => !t.role || t.role === "tech").map(t => t.id).sort()
@@ -200,8 +219,14 @@ ScrollView {
     function result(order) {
         if (order.cancelled_at) return "Cancelada"
         const done = order.items.filter(i => i.state !== "pending").length
-        return done + " / " + order.items.length + " · " + (order.completed ? "Concluída" :
-            !order.started ? "Agendada" : order.due < controller.planningDay ? "Em atraso" : "Em curso")
+        const state = order.completed ? "Concluída" : !order.started ? "Agendada" :
+                      order.due < controller.planningDay ? "Em atraso" : "Em curso"
+        const count = order.items.length
+        return state + " · " + done + " de " + count + (count === 1 ? " intervenção" : " intervenções")
+    }
+    function dates(order) {
+        const format = value => String(value).split("-").reverse().join("/")
+        return "Início " + format(order.start) + " · Prazo " + format(order.due)
     }
     function orderInput() {
         return {id: plan.id, revision: plan.revision, start: start.text, due: due.text,
@@ -242,12 +267,26 @@ ScrollView {
         spacing: 10
         RowLayout {
             Layout.fillWidth: true
-            Label { Layout.fillWidth: true; font.bold: true; font.pixelSize: 20; text: page.mode === "list" ? "OTs" : page.mode === "edit" ? (page.plan.revision ? "Editar ordem" : "Criar ordem") : (page.selected || {}).code || "Ordem"; wrapMode: Text.Wrap }
-            OrderButton { visible: page.mode !== "list"; text: "Voltar"; enabled: !controller.savingOrder; onClicked: page.goBack() }
+            Label {
+                Layout.fillWidth: true
+                font.bold: true
+                font.pixelSize: 20
+                wrapMode: Text.Wrap
+                text: page.mode === "list" ? "Ordens de trabalho" :
+                      page.mode === "edit" ? (page.plan.revision ? "Editar ordem" : "Criar ordem") :
+                      (page.selected || {}).code || "Ordem"
+            }
+            TaskButton {
+                objectName: "orderBack"
+                Layout.fillWidth: false
+                text: "Voltar"
+                enabled: !controller.savingOrder
+                onClicked: page.goBack()
+            }
         }
         Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderMessage || "" }
         Label { Layout.fillWidth: true; visible: !!text; wrapMode: Text.Wrap; text: controller.orderReadError || "" }
-        OrderButton {
+        TaskButton {
             visible: page.mode === "saved" || (page.mode === "detail" && !!controller.orderReadError)
             text: "Atualizar detalhe"
             enabled: controller.authenticated
@@ -263,31 +302,80 @@ ScrollView {
             onEditedChanged: if (edited) page.contentItem.contentY = 0
             onMovingChanged: if (moving) page.contentItem.contentY = 0
         }
-        RowLayout {
+        ColumnLayout {
             visible: page.mode === "list"
-            OrderButton { text: "Atualizar"; enabled: controller.authenticated; onClicked: controller.refreshOrders() }
-            OrderButton { text: "Nova ordem"; visible: page.admin; enabled: controller.authenticated && !!controller.planningDay; onClicked: { page.selectedId = ""; page.edit(null); } }
-        }
-        OrderButton {
-            objectName: "toggleUnfollowedOrders"
-            visible: page.admin && page.mode === "list"
-            text: page.showUnfollowed ? "Voltar às minhas OTs" : "Ver OTs que não sigo"
             Layout.fillWidth: true
-            onClicked: page.showUnfollowed = !page.showUnfollowed
-        }
-        Label {
-            visible: page.mode === "list" && !page.listedOrders.length
-            text: page.admin && page.showUnfollowed ? "Sem OTs por seguir." : "Sem ordens de trabalho."
-            wrapMode: Text.Wrap
-        }
-        Repeater {
-            model: page.mode === "list" ? page.listedOrders : []
-            delegate: OrderButton {
-                required property var modelData
+            spacing: 8
+            RowLayout {
                 Layout.fillWidth: true
-                text: modelData.code + "   ·   " + page.result(modelData) + "\n" + modelData.start + " — " + modelData.due
-                      + (modelData.route_review ? " · Rota por rever" : "")
-                onClicked: page.choose(modelData.id)
+                TaskButton {
+                    objectName: "newOrder"
+                    primary: true
+                    text: "Nova ordem"
+                    visible: page.admin
+                    enabled: controller.authenticated && !!controller.planningDay
+                    onClicked: {
+                        page.selectedId = ""
+                        page.edit(null)
+                    }
+                }
+                TaskButton { text: "Atualizar"; enabled: controller.authenticated; onClicked: controller.refreshOrders() }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: "#52616a"
+                visible: !controller.authenticated
+                text: "Pode consultar as ordens guardadas. Inicie sessão para atualizar os dados."
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.bold: true
+                color: "#006979"
+                text: (page.admin && page.showUnfollowed ? "Ordens que não sigo" : "As minhas ordens") + " · " + page.matches.length
+            }
+            TextField {
+                id: orderSearch
+                objectName: "orderSearch"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                implicitHeight: 48
+                visible: page.listedOrders.length > 0 || text.length > 0
+                placeholderText: "OT, PCVE, contrato ou técnico"
+                Accessible.name: "Pesquisar por " + placeholderText
+                selectByMouse: true
+                onAccepted: Qt.inputMethod.hide()
+            }
+            TaskButton {
+                objectName: "toggleUnfollowedOrders"
+                visible: page.admin
+                text: page.showUnfollowed ? "Voltar às minhas OTs" : "Ver OTs que não sigo"
+                onClicked: {
+                    orderSearch.clear()
+                    page.showUnfollowed = !page.showUnfollowed
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !page.matches.length
+                text: orderSearch.text.trim() ? "Nenhuma ordem corresponde à pesquisa." :
+                      page.admin && page.showUnfollowed ? "Sem OTs por seguir." :
+                      page.admin ? "Sem ordens atribuídas ou seguidas." : "Ainda não tem ordens atribuídas."
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: page.matches
+                delegate: TaskRow {
+                    required property var modelData
+                    objectName: "order_" + modelData.id
+                    text: modelData.code
+                    description: page.dates(modelData)
+                    status: page.result(modelData) + (modelData.route_review ? " · Rota por rever" : "")
+                    statusColor: modelData.completed ? "#256b48" : modelData.cancelled_at ? "#52616a" :
+                                 modelData.started && modelData.due < controller.planningDay ? "#a12626" : "#006979"
+                    onClicked: page.choose(modelData.id)
+                }
             }
         }
         ColumnLayout {
@@ -301,7 +389,7 @@ ScrollView {
             }
             Repeater {
                 model: recoveryList.reports
-                delegate: OrderButton {
+                delegate: TaskButton {
                     required property var modelData
                     Layout.fillWidth: true
                     text: modelData.identifier
@@ -324,9 +412,27 @@ ScrollView {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: detail.columns === 2 ? 220 : -1
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.selected ? page.result(detail.order) + "\nInício " + detail.order.start + " · Prazo " + detail.order.due + "\n" + detail.order.technicians.map(t => t.name).join(", ") : "" }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: page.selected ? page.result(detail.order) : ""
+                    font.bold: true
+                    color: "#006979"
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: page.selected ? page.dates(detail.order) + "\nEquipa · " + detail.order.technicians.map(t => t.name).join(", ") : ""
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: !page.admin && !detail.order.started && !detail.order.completed && !detail.order.cancelled_at
+                    text: "Pode abrir as intervenções a partir do início da ordem."
+                }
                 Label { Layout.fillWidth: true; visible: !!detail.order.completed; text: "Fecho · " + page.localTime(detail.order.completed); wrapMode: Text.Wrap }
-                OrderButton {
+                TaskButton {
                     visible: controller.supportsWorkRoutes && (detail.order.has_route || (page.admin && !detail.order.cancelled_at && !detail.order.completed))
                     text: detail.order.route_review && page.admin ? "Rever rota" : detail.order.has_route ? "Ver rota" : "Planear rota"
                     enabled: controller.authenticated
@@ -337,11 +443,12 @@ ScrollView {
                     visible: page.admin && !detail.order.cancelled_at && (!detail.order.completed || detail.order.following)
                     Layout.fillWidth: true
                     columns: page.availableWidth < 310 ? 1 : 2
-                    OrderButton { text: "Editar ordem"; visible: !detail.order.completed; enabled: controller.authenticated; onClicked: page.edit(detail.order) }
-                    OrderButton { text: detail.order.following ? "Deixar de seguir" : "Seguir"; enabled: controller.authenticated && !controller.savingOrder; onClicked: controller.followOrder(detail.order.id, !detail.order.following) }
+                    TaskButton { text: "Editar ordem"; visible: !detail.order.completed; enabled: controller.authenticated; onClicked: page.edit(detail.order) }
+                    TaskButton { text: detail.order.following ? "Deixar de seguir" : "Seguir"; enabled: controller.authenticated && !controller.savingOrder; onClicked: controller.followOrder(detail.order.id, !detail.order.following) }
                 }
-                OrderButton {
+                TaskButton {
                     visible: page.admin && detail.visible && !detail.order.started && !detail.order.completed && !detail.order.cancelled_at && page.cancelId !== detail.order.id
+                    destructive: true
                     text: "Cancelar ordem"
                     enabled: controller.authenticated && !controller.savingOrder
                     onClicked: { page.cancelRevision = detail.order.revision; page.cancelId = detail.order.id }
@@ -349,8 +456,8 @@ ScrollView {
                 ColumnLayout {
                     visible: !!page.cancelId && page.cancelId === detail.order.id && !detail.order.cancelled_at
                     Label { Layout.fillWidth: true; text: "Os IDs por fazer ficam disponíveis para outras ordens. A ordem será eliminada 24 horas após o cancelamento."; wrapMode: Text.Wrap }
-                    OrderButton { text: "Manter ordem"; enabled: !controller.savingOrder; onClicked: page.cancelId = "" }
-                    OrderButton { text: "Confirmar cancelamento"; enabled: controller.authenticated && !controller.savingOrder; onClicked: { controller.cancelOrder(detail.order.id, page.cancelRevision); page.cancelId = "" } }
+                    TaskButton { text: "Manter ordem"; enabled: !controller.savingOrder; onClicked: page.cancelId = "" }
+                    TaskButton { destructive: true; text: "Confirmar cancelamento"; enabled: controller.authenticated && !controller.savingOrder; onClicked: { controller.cancelOrder(detail.order.id, page.cancelRevision); page.cancelId = "" } }
                 }
             }
             ColumnLayout {
@@ -358,6 +465,12 @@ ScrollView {
                 Layout.preferredWidth: detail.columns === 2 ? 540 : -1
                 Layout.alignment: Qt.AlignTop
                 spacing: 10
+                Label {
+                    Layout.fillWidth: true
+                    text: "Intervenções"
+                    font.pixelSize: 18
+                    font.bold: true
+                }
                 Repeater {
                     model: detail.visible ? detail.order.items : []
                     delegate: Frame {
@@ -382,7 +495,7 @@ ScrollView {
                         background: Rectangle { color: "white"; border.color: "#c7d3d9"; radius: 9 }
                         contentItem: ColumnLayout {
                             spacing: 6
-                            Label { Layout.fillWidth: true; font.bold: true; wrapMode: Text.Wrap; text: (taskRow.index + 1) + ". " + page.taskLabel(taskRow.modelData) }
+                            Label { Layout.fillWidth: true; textFormat: Text.PlainText; font.bold: true; wrapMode: Text.Wrap; text: (taskRow.index + 1) + ". " + page.taskLabel(taskRow.modelData) }
                             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: {
                                 const item = taskRow.modelData
                                 if (item.state === "cancelled") return "Cancelada"
@@ -400,7 +513,7 @@ ScrollView {
                                       ? "A visita está indisponível. O rascunho está neste dispositivo."
                                       : "Há uma cópia guardada neste dispositivo."
                             }
-                            OrderButton {
+                            TaskButton {
                                 primary: true
                                 Layout.fillWidth: true
                                 visible: taskRow.localRecovery
@@ -411,7 +524,7 @@ ScrollView {
                                     if (rid !== "!") page.openReport(taskRow.modelData.target, rid)
                                 }
                             }
-                            OrderButton {
+                            TaskButton {
                                 primary: !taskRow.localRecovery
                                 Layout.fillWidth: true
                                 visible: (taskRow.modelData.state === "closed" || (!page.admin && taskRow.modelData.state === "pending")) &&
@@ -428,7 +541,7 @@ ScrollView {
                             }
                             Repeater {
                                 model: page.admin || taskRow.modelData.state !== "pending" ? taskRow.modelData.drafts : []
-                                delegate: OrderButton {
+                                delegate: TaskButton {
                                     required property var modelData
                                     Layout.fillWidth: true
                                     text: (taskRow.modelData.state === "pending" ? "Consultar rascunho · " : "Recuperar rascunho · ") + (modelData.owner_name || modelData.id.slice(0, 8))
@@ -451,7 +564,7 @@ ScrollView {
                                     Accessible.expanded: showing
                                     onClicked: page.expanded = showing ? "" : taskRow.modelData.id
                                 }
-                                OrderButton { subtle: true; Layout.fillWidth: true; visible: !page.admin && taskRow.modelData.state === "pending" && detail.order.started; enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder; text: "Assinalar impedimento"; onClicked: { page.invalidNote = ""; page.invalidId = taskRow.modelData.id; reason.forceActiveFocus(); } }
+                                TaskButton { subtle: true; Layout.fillWidth: true; visible: !page.admin && taskRow.modelData.state === "pending" && detail.order.started; enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder; text: "Assinalar impedimento"; onClicked: { page.invalidNote = ""; page.invalidId = taskRow.modelData.id; reason.forceActiveFocus(); } }
                             }
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.Wrap; visible: page.expanded === taskRow.modelData.id
@@ -476,8 +589,8 @@ ScrollView {
                             }
                             RowLayout {
                                 visible: reason.visible
-                                OrderButton { text: "Cancelar"; onClicked: page.invalidId = "" }
-                                OrderButton { text: "Marcar inválida"; enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder && reason.text.trim().length > 0 && reason.text.length <= 4000; onClicked: controller.invalidateOrderItem(detail.order.id, taskRow.modelData.id, detail.order.revision, reason.text) }
+                                TaskButton { text: "Cancelar"; onClicked: page.invalidId = "" }
+                                TaskButton { destructive: true; text: "Marcar inválida"; enabled: taskRow.modelData.available && controller.authenticated && !controller.savingOrder && reason.text.trim().length > 0 && reason.text.length <= 4000; onClicked: controller.invalidateOrderItem(detail.order.id, taskRow.modelData.id, detail.order.revision, reason.text) }
                             }
                         }
                     }
@@ -494,7 +607,7 @@ ScrollView {
                 text: page.planUnavailable ? "A ordem foi concluída, cancelada ou deixou de estar disponível." :
                     "A ordem mudou no servidor. Reveja as alterações antes de guardar."
             }
-            OrderButton {
+            TaskButton {
                 text: "Rever alterações"
                 visible: page.needsPlanReview && !page.planUnavailable && !page.planConflicts.length
                 enabled: !controller.savingOrder
@@ -511,15 +624,21 @@ ScrollView {
                         wrapMode: Text.Wrap
                         text: conflict.modelData.label + " · valor atual no servidor\n" + conflict.modelData.display
                     }
-                    OrderButton { text: "Usar valor do servidor"; onClicked: page.resolvePlanConflict(conflict.modelData, true) }
-                    OrderButton { text: "Manter o meu valor"; onClicked: page.resolvePlanConflict(conflict.modelData, false) }
+                    TaskButton { text: "Usar valor do servidor"; onClicked: page.resolvePlanConflict(conflict.modelData, true) }
+                    TaskButton { text: "Manter o meu valor"; onClicked: page.resolvePlanConflict(conflict.modelData, false) }
                 }
             }
-            Label { text: "Início e prazo (AAAA-MM-DD)"; font.bold: true }
+            Label { text: controller.supportsWorkRoutes ? "1. Datas e horas" : "1. Datas"; font.bold: true; color: "#006979" }
+            Label { text: "Ano-mês-dia (AAAA-MM-DD)"; wrapMode: Text.Wrap; Layout.fillWidth: true }
             RowLayout {
                 Layout.fillWidth: true
-                TextField { implicitHeight: 44; id: start; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Data de início"; maximumLength: 10 }
-                TextField { implicitHeight: 44; id: due; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Prazo"; maximumLength: 10 }
+                Label { Layout.fillWidth: true; Layout.preferredWidth: 125; text: "Início" }
+                Label { Layout.fillWidth: true; Layout.preferredWidth: 125; text: "Prazo" }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField { implicitHeight: 48; id: start; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Data de início"; maximumLength: 10 }
+                TextField { implicitHeight: 48; id: due; Layout.fillWidth: true; Layout.preferredWidth: 125; Accessible.name: "Prazo"; maximumLength: 10 }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -529,7 +648,7 @@ ScrollView {
                 Label { text: "Fim" }
                 TextField { id: dueTime; Layout.fillWidth: true; Layout.preferredWidth: 70; Accessible.name: "Hora de fim"; maximumLength: 5 }
             }
-            Label { text: "Técnicos"; font.bold: true }
+            Label { text: "2. Técnicos · " + page.technicians.length; font.bold: true; color: "#006979" }
             Label {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 readonly property var previous: page.selected && page.plan.revision ? page.selected.technicians.filter(t => t.role && t.role !== "tech") : []
@@ -546,13 +665,18 @@ ScrollView {
                         !directory.some(user => user.id === t.id)))
                 }
                 delegate: CheckBox {
-                    implicitHeight: 44
+                    implicitHeight: 48
                     required property var modelData
                     Layout.fillWidth: true; text: modelData.name; checked: page.technicians.includes(modelData.id)
                     onClicked: page.technicians = checked ? page.technicians.concat([modelData.id]) : page.technicians.filter(t => t !== modelData.id)
                 }
             }
-            Label { text: "Sequência de trabalho"; font.bold: true }
+            Label { text: "3. Intervenções · " + page.targets.length; font.bold: true; color: "#006979" }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: page.targets.length ? "Use as setas para alterar a ordem das visitas." : "Adicione os PCVEs pela ordem de visita."
+            }
             Repeater {
                 model: page.targets
                 delegate: ColumnLayout {
@@ -577,36 +701,66 @@ ScrollView {
                             enabled: planned.index + 1 < page.targets.length
                             onClicked: page.move(planned.index, 1)
                         }
-                        OrderButton { text: "Retirar"; enabled: !planned.modelData.state || planned.modelData.state === "pending"; onClicked: page.targets = page.targets.filter(t => t.target !== planned.modelData.target) }
+                        TaskButton { text: "Retirar"; enabled: !planned.modelData.state || planned.modelData.state === "pending"; onClicked: page.targets = page.targets.filter(t => t.target !== planned.modelData.target) }
                     }
                 }
             }
+            TaskButton {
+                objectName: "toggleCandidates"
+                text: page.choosingTasks ? "Fechar lista de intervenções" : "Adicionar intervenção"
+                Accessible.expanded: page.choosingTasks
+                onClicked: {
+                    Qt.inputMethod.hide()
+                    page.choosingTasks = !page.choosingTasks
+                }
+            }
             TextField {
-                implicitHeight: 44
+                implicitHeight: 48
+                visible: page.choosingTasks
                 id: search
                 Layout.fillWidth: true
                 placeholderText: "Pesquisar ID, referência ou contrato"
                 Accessible.name: placeholderText
                 onTextChanged: page.searchTerm = text.trim().toLowerCase()
             }
-            readonly property var matches: page.mode === "edit" ? page.candidates.filter(c =>
+            readonly property var matches: page.mode === "edit" && page.choosingTasks ? page.candidates.filter(c =>
                 !page.targets.some(t => t.target === c.target) && page.taskLabel(c).toLowerCase().includes(page.searchTerm)) : []
             id: editor
             Repeater {
                 model: editor.matches.slice(0, 40)
-                delegate: OrderButton { required property var modelData; Layout.fillWidth: true; text: "+ " + page.taskLabel(modelData); onClicked: page.targets = page.targets.concat([modelData]) }
+                delegate: TaskButton {
+                    required property var modelData
+                    text: "+ " + page.taskLabel(modelData)
+                    objectName: "candidate_" + modelData.target
+                    onClicked: page.addTarget(modelData)
+                }
             }
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: editor.matches.length > 40; text: "Refine a pesquisa para ver os restantes IDs." }
-            OrderButton {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                visible: page.choosingTasks && !editor.matches.length
+                text: "Sem intervenções disponíveis para adicionar."
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                visible: !!text
+                text: !page.technicians.length ? "Selecione pelo menos um técnico." :
+                      !page.targets.length ? "Adicione pelo menos uma intervenção." :
+                      !saveOrderButton.validSchedule ? "Verifique as datas e horas. O prazo não pode ser anterior ao início." : ""
+            }
+            TaskButton {
                 id: saveOrderButton
+                primary: true
                 text: "Guardar ordem"; Layout.fillWidth: true
                 enabled: !page.planUnavailable && !page.needsPlanReview && !page.planConflicts.length &&
-                    !controller.savingOrder && controller.authenticated && page.technicians.length && page.targets.length &&
-                    /^\d{4}-\d{2}-\d{2}$/.test(start.text) && /^\d{4}-\d{2}-\d{2}$/.test(due.text) && due.text >= start.text
+                    !controller.savingOrder && controller.authenticated && page.technicians.length && page.targets.length && validSchedule
+                readonly property bool validSchedule: /^\d{4}-\d{2}-\d{2}$/.test(start.text) && /^\d{4}-\d{2}-\d{2}$/.test(due.text) && due.text >= start.text
                     && /^([01]\d|2[0-3]):[0-5]\d$/.test(startTime.text) && /^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime.text)
                 onClicked: controller.saveOrder(page.orderInput())
             }
-            OrderButton {
+            TaskButton {
                 Layout.fillWidth: true; text: "Planear rota antes de guardar"
                 visible: controller.supportsWorkRoutes && (!page.selected || !page.selected.has_route)
                 enabled: saveOrderButton.enabled

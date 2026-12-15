@@ -21,6 +21,8 @@ ScrollView {
     property string kind: "corrective"
     property string mode: "list"
     property string selectedId: ""
+    readonly property string newRequest: corrective ? "Nova corretiva" : "Novo comissionamento"
+    readonly property bool fromMenu: origin === "menu"
     property var station: null
     property var coverage: []
     property bool coverageReady: false
@@ -41,7 +43,8 @@ ScrollView {
     readonly property var order: orderForJob(job)
     readonly property string heading: mode === "contracts" ? "Contratos de corretivas" :
         mode === "import" ? (editingContract ? "Editar contrato de corretivas" : "Criar contrato de corretivas") :
-        mode === "create" ? (corrective ? "Nova corretiva" : "Novo comissionamento") :
+        mode === "pick" ? "Escolher PCVE" :
+        mode === "create" ? newRequest :
         mode === "detail" && job ? job.reference : (corrective ? "Corretivas" : "Comissionamentos")
     clip: true
     contentWidth: availableWidth
@@ -85,16 +88,34 @@ ScrollView {
         selectedId = ""
         mode = "list"
         message = ""
-        if (filter) filter.text = ""
+        if (filter) filter.clear()
+        if (stationSearch) stationSearch.clear()
+        if (contentItem) contentItem.contentY = 0
     }
     function back() {
         if (saving) return
         if (mode === "list" || mode === "contracts") { leavePage(); return }
         message = ""
+        if (mode === "create" && fromMenu) {
+            station = null
+            mode = "pick"
+            return
+        }
         mode = mode === "import" ? "contracts" : "list"
         if (mode === "contracts") controller.loadCorrectiveContracts("")
     }
+    function chooseStation() {
+        stationSearch.clear()
+        mode = "pick"
+        if (controller.authenticated) controller.refreshStations()
+    }
+    function jobStatus(record) {
+        if (record.status === "closed") return "Relatório fechado"
+        if (record.report_id) return "Rascunho"
+        return "Por fazer"
+    }
     function begin(row) {
+        Qt.inputMethod.hide()
         station = row
         mode = "create"
         requestId = controller.newOrderId()
@@ -179,24 +200,13 @@ ScrollView {
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
-    component Action: Button {
-        id: action
-        Layout.fillWidth: true
-        implicitHeight: Math.max(44, contentItem.implicitHeight + 14)
-        contentItem: Text {
-            text: action.text
-            font: action.font
-            textFormat: Text.PlainText
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            color: action.enabled ? "#263238" : "#65737a"
-            wrapMode: Text.Wrap
-        }
-    }
     component Entry: TextField {
         Layout.fillWidth: true
-        implicitHeight: 44
+        implicitHeight: 48
         Accessible.name: placeholderText
+        Layout.minimumWidth: 0
+        selectByMouse: true
+        onAccepted: Qt.inputMethod.hide()
     }
     ColumnLayout {
         width: page.availableWidth
@@ -204,10 +214,16 @@ ScrollView {
         RowLayout {
             Layout.fillWidth: true
             Line { text: page.heading; font.pixelSize: 22; font.bold: true }
-            Button { text: "Voltar"; implicitHeight: 44; enabled: !page.saving; onClicked: page.back() }
+            TaskButton {
+                text: "Voltar"
+                objectName: "jobsBack"
+                Layout.fillWidth: false
+                enabled: !page.saving
+                onClicked: page.back()
+            }
         }
         Line { visible: !!page.message; text: page.message; color: "#245162" }
-        Action {
+        TaskButton {
             visible: page.mode === "saved"
             enabled: page.controller.authenticated && !page.controller.refreshing && !page.controller.busy
             text: page.controller.refreshing ? "A carregar o detalhe…" : "Atualizar detalhe"
@@ -218,57 +234,134 @@ ScrollView {
             Layout.fillWidth: true
             Line { visible: page.origin === "pcves"; text: (page.station || {}).external_id || ""; font.bold: true }
             Line { visible: !!page.contractTitle; text: page.contractTitle; font.bold: true }
-            Action {
-                visible: page.origin === "pcves"
+            TaskButton {
+                objectName: "newIntervention"
+                visible: page.origin === "pcves" || page.fromMenu
+                primary: true
                 enabled: page.controller.authenticated && !page.saving
-                text: page.corrective ? "Nova corretiva" : "Novo comissionamento"
-                onClicked: page.begin(page.station)
+                text: page.newRequest
+                onClicked: page.fromMenu ? page.chooseStation() : page.begin(page.station)
             }
-            Action {
+            Line {
+                visible: !page.controller.authenticated
+                text: "Pode consultar os dados locais. Inicie sessão para criar ou atualizar pedidos."
+                color: "#52616a"
+            }
+            Entry {
+                id: filter
+                objectName: "jobSearch"
+                placeholderText: "ID, referência ou contrato"
+                visible: page.jobs.length > 0 || text.length > 0
+            }
+            id: listing
+            readonly property var matches: page.jobs.filter(j =>
+                (j.external_id + " " + j.reference + " " + (j.contract || {}).name).toLowerCase().includes(filter.text.trim().toLowerCase()))
+            Line {
+                visible: !!page.jobs.length
+                text: "Pedidos encontrados · " + listing.matches.length
+                color: "#006979"
+                font.bold: true
+            }
+            Line {
+                visible: !listing.matches.length
+                text: filter.text.trim() ? "Nenhum pedido corresponde à pesquisa." :
+                      page.controller.refreshing ? "A atualizar os pedidos…" :
+                      page.corrective ? "Sem corretivas para mostrar." : "Sem comissionamentos para mostrar."
+            }
+            Repeater {
+                model: page.mode === "list" ? listing.matches.slice(0, 80) : []
+                TaskRow {
+                    required property var modelData
+                    objectName: "job_" + modelData.id
+                    text: modelData.reference + " · " + modelData.external_id
+                    description: (modelData.contract || {}).name || (modelData.details || {}).address || ""
+                    status: page.jobStatus(modelData) + (modelData.order_only ? " · Ordem de trabalho" : "")
+                    statusColor: modelData.status === "closed" ? "#256b48" : "#006979"
+                    onClicked: {
+                        Qt.inputMethod.hide()
+                        page.selectedId = modelData.id
+                        page.message = ""
+                        // Switching mode removes this delegate immediately.
+                        page.mode = "detail"
+                    }
+                }
+            }
+            Line { visible: listing.matches.length > 80; text: "Refine a pesquisa para ver as restantes intervenções." }
+            TaskButton { text: "Atualizar"; enabled: page.controller.authenticated; onClicked: page.controller.refresh() }
+            TaskButton {
                 visible: page.admin
+                subtle: true
                 enabled: page.controller.authenticated && !page.controller.busy
                 text: "Recuperar pedidos apagados"
                 onClicked: page.recoverJobs(page.kind)
             }
-            Entry { id: filter; placeholderText: "Pesquisar ID, referência ou contrato" }
-            readonly property var matches: page.jobs.filter(j =>
-                (j.external_id + " " + j.reference + " " + (j.contract || {}).name).toLowerCase().includes(filter.text.trim().toLowerCase()))
-            id: listing
-            Line { visible: !listing.matches.length; text: page.corrective ? "Sem corretivas para mostrar." : "Sem comissionamentos para mostrar." }
+        }
+        ColumnLayout {
+            id: pickerList
+            visible: page.mode === "pick"
+            Layout.fillWidth: true
+            readonly property string query: stationSearch.text.trim().toLowerCase()
+            readonly property var matches: page.mode !== "pick" ? [] : (page.controller.stations || []).filter(row =>
+                [row.external_id, (row.details || {}).address, (row.details || {}).serial]
+                    .join(" ").toLowerCase().includes(query))
+            Line {
+                text: page.newRequest + " · Selecione o posto de carregamento."
+                color: "#006979"
+                font.bold: true
+            }
+            Entry {
+                id: stationSearch
+                objectName: "jobStationSearch"
+                placeholderText: "ID, morada ou n.º de série"
+            }
+            Line {
+                visible: !pickerList.matches.length
+                text: page.controller.stationCatalogueLoading ? "A atualizar os PCVEs…" :
+                      page.controller.stationCatalogueMessage || (pickerList.query ? "Não foi encontrado esse PCVE." : "Sem PCVEs disponíveis.")
+            }
             Repeater {
-                model: page.mode === "list" ? listing.matches.slice(0, 80) : []
-                Action {
+                model: pickerList.matches.slice(0, 40)
+                TaskRow {
                     required property var modelData
-                    text: modelData.reference + " · " + modelData.external_id + "\n" +
-                          (modelData.status === "closed" ? "Relatório fechado" : modelData.report_id ? "Rascunho" : "Por fazer")
-                          + (modelData.contract ? " · " + modelData.contract.name : "")
-                    onClicked: { page.selectedId = modelData.id; page.mode = "detail"; page.message = "" }
+                    objectName: "chooseStation_" + modelData.id
+                    text: modelData.external_id
+                    description: [(modelData.details || {}).address, (modelData.details || {}).serial].filter(Boolean).join(" · ")
+                    enabled: page.controller.authenticated && !page.saving
+                    onClicked: page.begin(modelData)
                 }
             }
-            Line { visible: listing.matches.length > 80; text: "Refine a pesquisa para ver as restantes intervenções." }
-            Action { text: "Atualizar"; enabled: page.controller.authenticated; onClicked: page.controller.refresh() }
+            Line { visible: pickerList.matches.length > 40; text: "Refine a pesquisa para ver os restantes PCVEs." }
+            TaskButton {
+                text: "Atualizar PCVEs"
+                enabled: page.controller.authenticated && !page.controller.stationCatalogueLoading
+                onClicked: page.controller.refreshStations()
+            }
         }
         ColumnLayout {
             visible: page.mode === "create"
             Layout.fillWidth: true
-            Line { text: (page.station || {}).external_id || ""; font.bold: true }
+            Line { text: "PCVE · " + ((page.station || {}).external_id || ""); font.bold: true; color: "#006979" }
+            Line { text: ((page.station || {}).details || {}).address || ""; visible: !!text }
+            Line { visible: !page.admin && !page.corrective; text: "Confirme o PCVE antes de criar o pedido." }
             Line { visible: page.corrective; text: page.admin ? "Contrato aplicável" : "Corretiva fora de contrato" }
             ComboBox {
                 id: contractChoice
                 Layout.fillWidth: true
-                implicitHeight: 44
+                implicitHeight: 48
                 visible: page.corrective && page.admin
                 enabled: page.coverageReady && !page.saving
                 Accessible.name: "Contrato aplicável"
                 model: page.coverage.map(c => c.name).concat(["Sem contrato"])
             }
             Line { visible: page.corrective && !!page.coverage[contractChoice.currentIndex]; text: visible ? page.dateRange(page.coverage[contractChoice.currentIndex]) : "" }
-            Action { text: "Recarregar contratos"; visible: page.corrective && !page.coverageReady; onClicked: page.controller.loadCorrectiveContracts(page.station.id) }
-            Line { visible: page.admin; text: "Atribuição individual" }
-            ComboBox { id: assignee; visible: page.admin; implicitHeight: 44; Layout.fillWidth: true; model: page.team; textRole: "name"; Accessible.name: "Técnico" }
+            TaskButton { text: "Recarregar contratos"; visible: page.corrective && !page.coverageReady; onClicked: page.controller.loadCorrectiveContracts(page.station.id) }
+            Line { visible: page.admin; text: "Técnico responsável"; font.bold: true; Layout.topMargin: 8 }
+            ComboBox { id: assignee; visible: page.admin; implicitHeight: 48; Layout.fillWidth: true; model: page.team; textRole: "name"; Accessible.name: "Técnico" }
             Line { visible: page.corrective && page.admin; text: "Notas para o técnico" }
             TextArea { id: notes; visible: page.corrective && page.admin; Layout.fillWidth: true; placeholderText: "Instruções para esta corretiva"; wrapMode: TextEdit.Wrap; selectByMouse: true }
-            Action {
+            TaskButton {
+                primary: true
+                objectName: "createIntervention"
                 text: page.corrective ? "Criar corretiva" : "Criar comissionamento"
                 enabled: page.coverageReady && !page.saving && page.controller.authenticated && notes.length <= 32767
                 onClicked: page.submit()
@@ -278,9 +371,20 @@ ScrollView {
             visible: page.mode === "detail" && !!page.job
             Layout.fillWidth: true
             Line { text: (page.job || {}).external_id || ""; font.bold: true }
+            Line {
+                text: page.job ? (page.corrective ? "Corretiva" : "Comissionamento") + " · " + page.jobStatus(page.job) : ""
+                color: "#006979"
+                font.bold: true
+            }
             Line { visible: page.corrective; text: ((page.job || {}).contract || {}).name || "Sem contrato" }
-            Line { text: (page.job || {}).notes || ""; visible: !!text }
-            Action {
+            Line { text: (page.job || {}).notes || ""; visible: !!text; padding: 10; background: Rectangle { radius: 8; color: "#e3f4f7" } }
+            Line {
+                visible: !!page.job && !!page.job.order_only && !page.order
+                text: "Este pedido pertence a uma ordem de trabalho. Atualize as ordens para a consultar."
+            }
+            TaskButton {
+                objectName: "openJob"
+                primary: true
                 text: page.order ? "Abrir ordem " + page.order.code : (page.job || {}).status === "closed" ? "Abrir relatório" :
                       (page.job || {}).report_id ? "Abrir rascunho" : "Abrir ou criar rascunho"
                 enabled: !page.controller.busy && !page.saving && (page.order || !(page.job || {}).order_only)
@@ -290,24 +394,18 @@ ScrollView {
                     if (report !== "!") page.openReport(page.selectedId, report)
                 }
             }
-            Action {
+            TaskButton {
                 visible: page.corrective && page.admin
                 enabled: !page.controller.busy && !page.saving
                 text: "Notas da corretiva"
                 onClicked: { page.controller.selectContract(page.selectedId); page.openNotes(page.selectedId, page.job.external_id) }
             }
-            Action {
-                visible: page.admin && !!page.job && page.job.status !== "closed"
-                enabled: page.controller.authenticated && !page.controller.busy
-                text: "Apagar pedido"
-                onClicked: page.deleteJob(page.job.id, page.job.reference)
-            }
-            Line { visible: page.admin; text: "Atribuição individual" }
+            Line { visible: page.admin; text: "Técnico responsável"; font.bold: true; Layout.topMargin: 8 }
             ComboBox {
                 id: share
                 visible: page.admin
                 enabled: !page.controller.busy && !page.saving
-                implicitHeight: 44
+                implicitHeight: 48
                 Layout.fillWidth: true
                 model: page.team
                 textRole: "name"
@@ -318,7 +416,7 @@ ScrollView {
                 visible: changeAssignee.movesDraft
                 text: "O rascunho e as evidências guardadas no servidor passam para o técnico selecionado."
             }
-            Action {
+            TaskButton {
                 id: changeAssignee
                 readonly property var technician: page.team[share.currentIndex] || null
                 readonly property bool changesTechnician: !!page.job && !!technician &&
@@ -335,13 +433,24 @@ ScrollView {
                     page.controller.shareIntervention(page.selectedId, body)
                 }
             }
+            TaskButton {
+                visible: page.admin && !!page.job && page.job.status !== "closed"
+                enabled: page.controller.authenticated && !page.controller.busy
+                destructive: true
+                text: "Apagar pedido"
+                onClicked: page.deleteJob(page.job.id, page.job.reference)
+            }
         }
         ColumnLayout {
             visible: page.mode === "contracts"
             Layout.fillWidth: true
-            Action { text: "Criar contrato de corretivas"; enabled: page.admin && page.controller.authenticated; onClicked: page.startImport() }
-            Action { text: "Atualizar contratos"; enabled: page.admin && page.controller.authenticated; onClicked: page.controller.loadCorrectiveContracts("") }
-            Line { visible: !page.coverage.length; text: "Sem contratos para mostrar." }
+            TaskButton { primary: true; text: "Criar contrato de corretivas"; enabled: page.admin && page.controller.authenticated; onClicked: page.startImport() }
+            TaskButton { text: "Atualizar contratos"; enabled: page.admin && page.controller.authenticated; onClicked: page.controller.loadCorrectiveContracts("") }
+            Line {
+                visible: !page.coverage.length
+                text: !page.controller.authenticated ? "Inicie sessão para gerir os contratos de corretivas." :
+                      page.coverageReady ? "Sem contratos para mostrar." : page.message ? "" : "A carregar contratos…"
+            }
             Repeater {
                 model: page.mode === "contracts" ? page.coverage : []
                 ColumnLayout {
@@ -349,18 +458,21 @@ ScrollView {
                     Layout.fillWidth: true
                     Line { text: parent.modelData.name; font.bold: true }
                     Line { text: page.dateRange(parent.modelData) }
-                    Action { text: "Modificar contrato"; onClicked: page.startImport(parent.modelData) }
-                    Action { text: "Gerir IDs"; onClicked: page.manageIds(parent.modelData.id, parent.modelData.name) }
+                    TaskButton { text: "Modificar contrato"; onClicked: page.startImport(parent.modelData) }
+                    TaskButton { text: "Gerir IDs"; onClicked: page.manageIds(parent.modelData.id, parent.modelData.name) }
                 }
             }
         }
         ColumnLayout {
             visible: page.mode === "import"
             Layout.fillWidth: true
+            Line { text: "Cliente"; font.bold: true }
             Entry { id: company; placeholderText: "Cliente"; maximumLength: 120 }
+            Line { text: "Nome do contrato"; font.bold: true }
             Entry { id: contractName; placeholderText: "Nome do contrato"; maximumLength: 115 }
-            Line { text: "Validade (AAAA-MM-DD)" }
+            Line { text: "Início da validade (AAAA-MM-DD)" }
             Entry { id: start; placeholderText: "Data de início"; maximumLength: 10 }
+            Line { text: "Fim da validade (AAAA-MM-DD)" }
             Entry { id: end; placeholderText: "Data de fim"; maximumLength: 10 }
             Line { visible: !page.editingContract; text: "Use a folha exportada ou um ID do catálogo por linha na coluna A da primeira folha, sem cabeçalho." }
             Line { visible: !page.editingContract; text: "Operador atual" }
@@ -373,9 +485,10 @@ ScrollView {
                 maximumLength: 32767
             }
             Line { visible: !page.editingContract; text: "Se preencher, substitui o operador do Excel em todos os PCVEs importados. A ficha é partilhada entre contratos." }
-            Action { text: "Selecionar Excel"; visible: !page.editingContract; onClicked: picker.open() }
+            TaskButton { text: "Selecionar Excel"; visible: !page.editingContract; onClicked: picker.open() }
             Line { visible: !!page.workbook.toString(); text: page.workbook.toString().split("/").pop() }
-            Action {
+            TaskButton {
+                primary: true
                 text: page.editingContract ? "Guardar alterações" : "Criar contrato"
                 enabled: page.controller.authenticated && !page.saving && !!company.text.trim() && !!contractName.text.trim() &&
                          /^\d{4}-\d{2}-\d{2}$/.test(start.text) && /^\d{4}-\d{2}-\d{2}$/.test(end.text) && (!!page.editingContract || !!page.workbook.toString())

@@ -4,6 +4,18 @@ The interface is Portuguese. The workflows below describe the current source, in
 checklist-v10 rules. Detailed shared rules are in the
 [report contract](../../Common/docs/report-contract.md).
 
+## Find a task
+
+After sign-in, choose **Menu** on a narrow screen or use the shortcuts across the top of a wide window.
+**Ordens de trabalho (OTs)** lists visits. **Corretivas** and **Comissionamentos** open requests
+across accessible stations. **Contratos** and **PCVEs** offer contract and station lookup.
+Administrators can also open **Gestão**. Use **Áreas de gestão** to switch between preventive
+contracts, imports and accounts. Use **Voltar** to leave corrective contract management.
+
+Open the account icon for **Conta e ligação**. Check **Ligação ao servidor** before signing in.
+Expand **Termos e privacidade** for offline documents, **Dados neste dispositivo** for local
+photo storage or **Atualizações** to check for releases. Opening a section closes the previous one.
+
 ## Select a contract and charger
 
 An administrator creates contracts, assigns technicians and imports chargers. A technician sees
@@ -30,7 +42,11 @@ contract. Every linked contract uses the same station details. On desktop, admin
 station and choose **Editar ficha** to change its current fields. The PCVE ID is permanent.
 Enter power in kVA and select each physical connector from **Adicionar tomada / ficha**.
 Choose CCS1 or CCS2 explicitly. Existing CCS entries are treated as CCS2.
-Open the station's **Corretivas** or **Comissionamentos** for individual visits.
+Open the station's **Corretivas** or **Comissionamentos** to restrict the list to that PCVE.
+From the full list, search by ID, reference or contract. To create a request online, select
+**Nova corretiva** or **Novo comissionamento**. If prompted, find the station by ID, address
+or serial number. For a request assigned through an order, choose **Abrir ordem** with its
+OT code. **Voltar** returns to the request.
 Technicians can create their own out-of-contract corrective visits. Administrators manage
 corrective contracts under **Gestão → Contratos de corretivas**.
 **Relatórios associados** lists the reports you can read through direct contract assignments or work-order visits. Back returns to the same PCVE and scroll position. Offline, it shows reports saved on this device.
@@ -55,7 +71,10 @@ navigation on the contract card, then **Editar notas** and **Guardar**.
 
 If saving succeeds but the order detail fails to load, choose **Atualizar detalhe** to read the saved order again. If the route planner cannot load the place list, **Tentar novamente** retries that list. The agenda shows the intervention type and its reference or contract when available, so two visits to one PCVE can be distinguished. The forecast credits the provider used for the journey estimates.
 
-**OTs** shows assigned orders for technicians and assigned or followed orders for administrators.
+**Ordens de trabalho** shows assigned orders for technicians and assigned or followed orders for administrators.
+Filter by OT, PCVE, contract or technician. Check the dates and progress before opening the team
+and visit list. In **Nova ordem**, enter dates, select technicians and use **Adicionar intervenção**
+for each visit. Review the sequence, then save or plan the route.
 An administrator can choose **Ver OTs que não sigo**, open an order and choose **Seguir**.
 **Voltar às minhas OTs** returns to the usual list.
 
@@ -65,7 +84,7 @@ Open **Rever rota** after edits to ID membership, ordering, order bounds or the 
 
 ## Fill and review a report
 
-The groups are **SEG → SITE → QVE → EST → MAN → CARG → FIN**. Select a group tab or choose **Grupos** to jump directly to another section. The three-dot **Opções do report** panel groups consultation, exports for closed reports, synchronization and management. Switching groups retains position and
+The groups are **SEG → SITE → QVE → EST → MAN → CARG → FIN**. Select a group tab or choose **Grupos** to jump directly to another section. Select **Opções** and confirm the report identifier. The **Opções do report** panel groups consultation, exports for closed reports, synchronization and management. Switching groups retains position and
 releases deferred evidence synchronization. Review shows missing answers, required photographs and
 required observations; tapping an issue returns to the field.
 
@@ -239,7 +258,7 @@ Administrator passwords still use the server administration console. Passwords a
 in the app's account list/results nor included in audit output. This action requires the updated
 server endpoint; older compatible servers return an explicit update/error message.
 
-Administrators can select a contract and open **Gestão → Importar / formato dos reports**.
+Administrators can select a contract and open **Gestão → Importação e reports**.
 Choose **Lem** or **CSMTEC** as the issuer on the left, then zero, one or two client logos on
 the right. Import preview includes these choices; **Guardar formato dos reports** changes them
 without importing an Excel. Technicians cannot change these settings.

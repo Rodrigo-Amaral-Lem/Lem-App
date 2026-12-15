@@ -33,6 +33,7 @@ for width,height in [(320,700),(390,844),(1050,850),(640,390)]:
 js('loginDialog.open()');QTest.qWait(100)
 assert not find_visual(w.contentItem(),"openScrollDiagnosticButton").isVisible()
 assert not find_visual(w.contentItem(),"localDemoButton").isVisible()
+trigger("serverSection")
 for _ in range(9):trigger("defaultServerButton")
 assert not js("debugToolsEnabled")
 trigger("defaultServerButton")
