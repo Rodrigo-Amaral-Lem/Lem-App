@@ -20,8 +20,10 @@ import urllib.request
 import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
-QT_VERSION = "6.12.0"
-NDK_VERSION = "27.2.12479018"
+QT_VERSION = "6.12.1"
+# The Qt 6.12.1 Android kits need r30's libc++_shared at runtime.
+# r27 can link the APK but QtLoader fails before the first screen.
+NDK_VERSION = "30.0.16248370"
 BUILD_TOOLS = "37.0.0"
 SDK_PLATFORM = "android-37.0"
 OPENSSL_COMMIT = "b71f1470962019bd89534a2919f5925f93bc5779"
@@ -32,14 +34,6 @@ CLI_BUILD = "15859902"
 CLI_SHA256 = {
     "win": "90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a",
     "linux": "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",
-}
-QT_PATCHES = {
-    "CVE-2026-105924-qtbase-6.12.diff": "c27d27b86aaf2cdab0c18d513fbb94a432e98782eddfc5f856387e4be68be50b",
-    "CVE-2026-105943-qtbase-6.12.diff": "dd22629ce948cf0a900421323cca331907180242a9b51c3fd75b25c75f068099",
-    # Upstream numbered these in reverse dependency order: 0001's test extends
-    # the header-size test introduced by 0002.
-    "CVE-2026-116337-qtbase-6.12-0002.diff": "83abc89d507dbd9a94dc5718b0125492c1c37b0609a8f404a1f164925940faec",
-    "CVE-2026-116337-qtbase-6.12-0001.diff": "74c5028985dcc0455255909de4dc80f50cf5472dbf465ce46ebc791a7b080f12",
 }
 
 
@@ -462,15 +456,6 @@ class Android:
             self.run([git, "-c", "core.longpaths=true", "clone", "--depth", "1", "--branch", f"v{self.args.qt_version}",
                       "https://code.qt.io/qt/qt5.git", source])
         self.run([git, "-C", source, "-c", "core.longpaths=true", "submodule", "update", "--init", "--depth", "1", *MODULES])
-        if self.args.qt_version == "6.12.0":
-            for name, checksum in QT_PATCHES.items():
-                patch = download("https://download.qt.io/official_releases/qt/6.12/" + name, self.cache / "downloads" / name, checksum)
-                # Later upstream tests extend earlier ones, so reverse-check the
-                # runtime hunks when resuming. Apply the full patch on first use.
-                applied = self.run([git, "-C", source / "qtbase", "apply", "--reverse", "--check", "--exclude=tests/*", patch], capture=True, check=False)
-                if applied.returncode != 0:
-                    self.run([git, "-C", source / "qtbase", "apply", "--check", patch])
-                    self.run([git, "-C", source / "qtbase", "apply", patch])
         configure = source / ("configure.bat" if self.windows else "configure")
         for prefix in (self.host, self.target):
             if prefix not in missing:
@@ -492,7 +477,7 @@ class Android:
                             f"-DOPENSSL_SSL_LIBRARY={ssl}/{self.args.abi}/libssl_3.so",
                             f"-DOPENSSL_CRYPTO_LIBRARY={ssl}/{self.args.abi}/libcrypto_3.so",
                             "-DQT_ALLOW_DOWNLOAD=ON", f"-DQT_ANDROID_SDK_BUILD_TOOLS_REVISION={BUILD_TOOLS}"]
-            config = {"options": [str(x) for x in options], "patches": QT_PATCHES if self.args.qt_version == "6.12.0" else {},
+            config = {"options": [str(x) for x in options], "patches": {},
                       "compiler": shutil.which("g++", path=self.env["PATH"])}
             self.guard_build(directory, config)
             prefix.mkdir(parents=True, exist_ok=True)
@@ -617,8 +602,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if not 1 <= args.jobs <= 128:
         p.error("--jobs must be between 1 and 128")
-    if not re.fullmatch(r"6\.12\.\d+", args.qt_version):
-        p.error("This dependency matrix supports Qt 6.12.x")
+    if not re.fullmatch(r"6\.12\.[1-9][0-9]*", args.qt_version):
+        p.error("Use Qt 6.12.1 or a later 6.12.x patch for both kits (CVE-2026-116337)")
     if args.command == "build" and (args.apk or args.serial or args.launch):
         p.error("--apk, --serial and --launch apply only to deploy")
     if platform.system() not in ("Windows", "Linux") or platform.machine().lower() not in ("amd64", "x86_64"):

@@ -8,8 +8,8 @@ source = Path(__file__).with_name("test_report_tabs.py")
 prefix = source.read_text().partition("def run_tests():")[0]
 prefix = prefix.replace('Lem = type("Lem", (QObject,), attrs)', '''
 preview_calls=[]
-def previewExcel(self,sheet,row,mapping,primary,secondary,issuer,revision): preview_calls.append((sheet,row,mapping,primary,secondary,issuer,revision))
-attrs["previewExcel"]=Slot(str,int,"QVariantMap",str,str,str,int)(previewExcel)
+def previewExcel(self,sheet,row,mapping,primary,secondary,issuer,revision,operator): preview_calls.append((sheet,row,mapping,primary,secondary,issuer,revision,operator))
+attrs["previewExcel"]=Slot(str,int,"QVariantMap",str,str,str,int,str)(previewExcel)
 Lem = type("Lem", (QObject,), attrs)
 ''')
 exec(compile(prefix, str(source), "exec"), globals())
@@ -28,7 +28,7 @@ for width, height in [(320,700), (390,844), (1050,850)]:
     assert js('typeof mapRepeater === "undefined"')
     assert js('importPreviewList.count') == 75
     trigger("previewImportButton")
-    assert preview_calls[-1] == ("Stations", 1, {}, "", "", "Lem", 0)
+    assert preview_calls[-1] == ("Stations", 1, {}, "", "", "Lem", 0, "")
     js('importPreviewList.positionViewAtEnd()'); QTest.qWait(250)
     assert js('importPreviewList.itemAtIndex(74).modelData.external_id') == "STATION-0074"
     assert js('importPreviewList.itemAtIndex(74).width <= importPreviewList.width')

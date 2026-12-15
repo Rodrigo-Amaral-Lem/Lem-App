@@ -24,6 +24,11 @@ def release_plan(receipts, previous_code):
     files = {}
     for path in receipts:
         meta = json.loads(path.read_text(encoding="utf-8"))
+        # Older receipts can still have matching hashes while packaging an unpatched Qt.
+        network = meta.get("qt_network_version")
+        if (not isinstance(network, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", network)
+                or tuple(map(int, network.split("."))) < (6, 12, 1)):
+            raise ValueError(f"Rebuild with Qt Network 6.12.1 or later (CVE-2026-116337): {path}")
         label = meta["version"]
         # The builders supply this value from the actual CMake configuration.
         if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?", label):

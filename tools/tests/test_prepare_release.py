@@ -17,7 +17,7 @@ class ReleasePreparationTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.exe = self.root / "Lem.exe"
         self.exe.write_bytes(b"fixture")
-        self.windows = dict(version="1.2.3-rc.2", auth="legacy", platform="windows-x86_64", verified=True,
+        self.windows = dict(version="1.2.3-rc.2", auth="legacy", platform="windows-x86_64", verified=True, qt_network_version="6.12.1",
                             executable=str(self.exe), sha256=sha256(self.exe))
 
     def receipt(self, name, **values):
@@ -53,8 +53,19 @@ class ReleasePreparationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release_plan([self.receipt("bad.json", **bad)], None)
 
+    def test_qt_network_version_required_even_with_a_valid_artifact_hash(self):
+        for network in (None, "", "6.12", "6.12.0", "6.11.3", "6.12.1-beta"):
+            with self.subTest(network=network):
+                meta = dict(self.windows, qt_network_version=network)
+                if network is None:
+                    del meta["qt_network_version"]
+                with self.assertRaisesRegex(ValueError, "Qt Network"):
+                    release_plan([self.receipt("old.json", **meta)], None)
+        later = dict(self.windows, qt_network_version="6.12.10")
+        release_plan([self.receipt("later.json", **later)], None)
+
     def test_apk_code_and_signature(self):
-        apk = dict(version=self.windows["version"], auth="entra", abi="arm64-v8a", android_code=30,
+        apk = dict(version=self.windows["version"], auth="entra", abi="arm64-v8a", android_code=30, qt_network_version="6.12.1",
                    apk=str(self.exe), sha256=sha256(self.exe), config={"type": "Release"})
         receipt = self.receipt("apk.json", **apk)
         with self.assertRaises(ValueError):

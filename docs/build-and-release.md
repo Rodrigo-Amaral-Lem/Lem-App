@@ -1,10 +1,10 @@
 # Build and release the client
 
-This guide describes the current `0.18.1` source. Run all commands from the **App repository
+This guide describes the current `0.19.0` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The release candidate uses app **0.18.1** and supports clients from **0.16.1** in both auth modes, Android code **218** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
+The release candidate uses app **0.19.0** and supports clients from **0.16.1** in both auth modes, Android code **219** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
 
@@ -21,7 +21,7 @@ Rodrigo chooses the publication date. Preparing files is local and can be rehear
    ```
 
    On Linux or macOS build in Release configuration using the native kit and the installation instructions below. Set `-DLEM_AUTH_MODE` and, for a preview, `-DLEM_PRERELEASE=rc.2` at configure time. Run `python tools/package_desktop.py <build> <new-package-directory>` on that host. Linux packages use a tar.gz containing the install tree and require the matching runtime libraries. On macOS sign the app using the organisation's distribution process before packaging and verify Gatekeeper on the intended machines. The helper emits `desktop-package.json`. Test each final deliverable on the intended OS and architecture before selecting it for publication.
-3. Inspect the local plan, then prepare into a new directory. Supply the actual previous highest code. The tool checks versions, variants and build hashes, verifies the portable EXE receipt and signs each release APK with the TEC001 signer. It refuses to overwrite an existing output. Use PowerShell 7 on TEC001 for APK preparation.
+3. Inspect the local plan, then prepare into a new directory. Supply the actual previous highest code. The tool checks versions, variants and build hashes, verifies the portable EXE receipt and signs each release APK with the TEC001 signer. It rejects receipts that omit `qt_network_version` or report a version below 6.12.1. Rebuild older artifacts to obtain a new receipt. The tool refuses to overwrite an existing output. Use PowerShell 7 on TEC001 for APK preparation.
 
    ```powershell
    $receipts = @("$windowsBuild/build-result.json", "$androidBuild/lem-apk.json")
@@ -42,10 +42,16 @@ CMake defaults to `-DLEM_AUTH_MODE=entra`. Select `-DLEM_AUTH_MODE=legacy` in a 
 
 ## Prerequisites and kit selection
 
-The project requires CMake **3.25+**, C++17 and Qt **6.12+**, with Core, Gui, Qml, Quick,
+The project requires CMake **3.25+**, C++17 and Qt **6.12.1+**, with Core, Gui, Qml, Quick,
 QuickControls2, QuickDialogs2, Network, Concurrent and Svg. Windows also uses Qt Widgets
 for the notification-area icon and its menu. The header and static startup screen
 use Qt's SVG image plugin. Build Qt and the application with compatible compiler/runtime versions.
+
+Qt 6.12.1 includes both HTTP response limits for
+[CVE-2026-116337](https://www.qt.io/blog/security-issue-cve-2026-116337).
+CMake checks the selected Qt Network module and records its version in `lem-release.json`.
+Use a fresh build directory after switching kits. Replace old static Qt builds as well as shared
+kits. For deployments that load shared libraries, check the installed runtime on the target machine.
 
 Select the compiler supplied for your Qt kit. Check its `mkspecs/qconfig.pri` metadata rather
 than choosing a compiler from an unrelated Qt installation. In the PowerShell examples, set
@@ -107,7 +113,7 @@ On Windows, launching the same profile again restores its window. Launching with
 opens the usual profile. The published v0.18.0 executable predates this option.
 
 The helper first reuses its local static Qt installation, then looks for an existing static x64
-Qt 6.12+ installation. If none is suitable, it uses the installed Qt Sources component and builds
+Qt 6.12.1+ installation. If none is suitable, it uses the installed Qt Sources component and builds
 static Qt under the app build directory. The usual shared installer kit cannot be linked into a
 single EXE, but its compiler metadata selects the matching installed MinGW. The first Qt source
 build takes substantially longer; subsequent runs reuse it and rebuild changed app files.
@@ -165,7 +171,7 @@ arbitrary `LoadLibrary` calls or replace the isolated runtime test.
 
 ## Linux and macOS
 
-Use the platform's Qt 6.12+ kit. From the App repository root, with `QT_PREFIX` set to that kit:
+Use the platform's Qt 6.12.1+ kit. From the App repository root, with `QT_PREFIX` set to that kit:
 
 ```bash
 cmake -S app -B build/desktop -G Ninja \
@@ -208,25 +214,24 @@ for automatic Python/JDK/Git installation. If script execution is disabled in Po
 invoke `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\android.ps1 build`
 for that process. `LEM_PYTHON` can point to an existing Python executable.
 
-`build` produces a **debug APK**, defaulting to `arm64-v8a`, using Qt **6.12.0**, Java **21**,
-NDK **27.2.12479018**, Android platform **37.0** and build tools **37.0.0**. It reuses matching
+`build` produces a **debug APK**, defaulting to `arm64-v8a`, using Qt **6.12.1**, Java **21**,
+NDK **30.0.16248370**, Android platform **37.0** and build tools **37.0.0**. It reuses matching
 installed tools. Missing SDK packages and Android OpenSSL 3 libraries are installed automatically.
 Missing CMake/Ninja are installed in an isolated tooling environment; Gradle is supplied by Qt's
 wrapper and downloads its own distribution/dependencies on the first build.
 
 If a matching Qt host or Android kit is absent, the script builds the needed kit from the official
 Qt source tag, including Qt Base, Shader Tools, Declarative (Quick/Controls/Dialogs), SVG and Image
-Formats. It builds the host tools before the Android libraries, using MinGW on Windows. The 6.12.0
-source build applies the four pinned Qt Base patches listed in `QT_PATCHES` in the driver, including
-CVE-2026-116337. Existing Qt installations are reused as supplied; their patch status is not changed
-or certified by the script. Partially installed, unmanaged kits are never overwritten.
+Formats. It builds the host tools before the Android libraries, using MinGW on Windows. Both kits
+must match the requested version. Existing Qt installations are reused as supplied. The driver
+rejects Qt 6.12.0 and leaves partially installed, unmanaged kits untouched.
 
 | Dependency | Default location |
 | --- | --- |
-| Windows Qt | `C:\Qt\6.12.0\mingw_64` and `C:\Qt\6.12.0\android_arm64_v8a` |
-| Ubuntu Qt | `~/Qt/6.12.0/gcc_64` and `~/Qt/6.12.0/android_arm64_v8a` |
-| Windows Android SDK/NDK | `%LOCALAPPDATA%\Android\Sdk`, with NDK under `ndk/27.2.12479018` |
-| Ubuntu Android SDK/NDK | `~/Android/Sdk`, with NDK under `ndk/27.2.12479018` |
+| Windows Qt | `C:\Qt\6.12.1\mingw_64` and `C:\Qt\6.12.1\android_arm64_v8a` |
+| Ubuntu Qt | `~/Qt/6.12.1/gcc_64` and `~/Qt/6.12.1/android_arm64_v8a` |
+| Windows Android SDK/NDK | `%LOCALAPPDATA%\Android\Sdk`, with NDK under `ndk/30.0.16248370` |
+| Ubuntu Android SDK/NDK | `~/Android/Sdk`, with NDK under `ndk/30.0.16248370` |
 | Java | Windows Temurin under `Program Files/Eclipse Adoptium`; Ubuntu package under `/usr/lib/jvm` |
 | Additional CMake/Ninja and Qt source/build cache | `<qt-root>/.lem-android` |
 | APK and success receipt | `build/android-arm64-v8a/`, inside the App repository |
@@ -246,7 +251,7 @@ Useful options (same spelling on both platforms):
 | `--no-bootstrap` | Require installed dependencies; do not download/install missing tools |
 | `--inherit-windows-path` | In WSL, retain inherited Windows-drive PATH entries for custom tool setups |
 | `--accept-licenses` | Accept Android SDK and Qt open-source licenses noninteractively; otherwise use their prompts |
-| `--qt-root PATH`, `--qt-version 6.12.x` | Select installation root/version; this dependency matrix covers Qt 6.12.x |
+| `--qt-root PATH`, `--qt-version 6.12.x` | Select the installation root and Qt 6.12.1 or a later patch in the 6.12 series |
 | `--qt-host PATH`, `--qt-android PATH` | Select existing matching desktop/Android kits |
 | `--sdk PATH`, `--java-home PATH` | Override SDK and JDK discovery |
 | `--compiler-bin PATH`, `--openssl-root PATH` | Override the matching MinGW compiler or Android OpenSSL installation |
@@ -292,7 +297,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, base version name `0.18.1` and version code **218**.
+currently declares package ID `pt.lem.app`, base version name `0.19.0` and version code **219**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 
@@ -318,7 +323,7 @@ Android correctness.
 | Missing `build.ninja` | Configuration did not finish; read the preceding error and use a fresh compatible build tree |
 | Missing Python on Windows | Put an actual interpreter on PATH; a Windows Store execution alias is not an installed interpreter |
 | Android HTTPS configuration fails | Supply the suffixed OpenSSL 3 pair for every ABI |
-| Qt patch advisory during configure | CMake emits a version-based diagnostic below 6.12.1; check the vendor's patch status for the actual SDK. Building Lem does not patch Qt |
+| Qt Network version error | Select Qt 6.12.1 or newer and configure a fresh build directory. Check both kits for Android and the static prefix for the portable EXE. |
 
 Release validation and current test commands are in [Testing](testing.md). Keep SDK advisories and
 dependency checks distinct from evidence that a particular application build was tested.

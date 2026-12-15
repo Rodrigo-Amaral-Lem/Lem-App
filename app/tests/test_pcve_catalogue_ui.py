@@ -96,8 +96,8 @@ def install_catalogue_fixture(attrs, values, Slot):
         QTimer.singleShot(20, deliver)
 
     attrs["loadStationReports"] = Slot(str, name="loadStationReports")(load_reports)
-    attrs["previewContractIds"] = Slot(str, str, int, "QVariantMap", name="previewContractIds")(
-        lambda self, cid, sheet, row, fields: previews.append((cid, sheet, row, fields)))
+    attrs["previewContractIds"] = Slot(str, str, int, "QVariantMap", str, name="previewContractIds")(
+        lambda self, cid, sheet, row, fields, operator: previews.append((cid, sheet, row, fields, operator)))
     attrs["refreshStations"] = Slot(name="refreshStations")(refresh_stations)
     attrs["saveStation"] = Slot(str, str, "QVariantMap", name="saveStation")(save_station)
     attrs["previewStationExcel"] = Slot(str, int, "QVariantMap", name="previewStationExcel")(preview_stations)
@@ -349,8 +349,9 @@ def checks():
         lem.changed.emit()
         QTest.qWait(100)
         assert js("pcveImportDialog.opened")
+        js('globalExcelPanel.currentOperator = "Âncora Charging"')
         trigger("contractIdsPreviewImportButton")
-        assert previews[-1] == ("cid", "Parque", 1, {"external_id": "ID", "model": "Modelo"})
+        assert previews[-1] == ("cid", "Parque", 1, {"external_id": "ID", "model": "Modelo"}, "Âncora Charging")
         assert not js("contractExcelPanel.matches")
         js("pcveImportDialog.close(); contractIdsDialog.close()")
         js('page="pcves"')

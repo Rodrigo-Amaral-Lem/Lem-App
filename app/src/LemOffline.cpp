@@ -1953,6 +1953,92 @@ void Lem::loadReportOwners() {
     });
 }
 
+namespace {
+const QString reportDateFormat = QStringLiteral("dd/MM/yyyy HH:mm:ss");
+}
+
+QString Lem::reportLocalTime(QString instant) const {
+    return QDateTime::fromString(instant, Qt::ISODate).toLocalTime().toString(reportDateFormat);
+}
+
+void Lem::adminCloseReport(QString id, int revision) {
+    submitAdminReportAction(id, revision, {});
+}
+
+void Lem::editClosedTimes(QString id, int revision, QString start, QString end) {
+    QJsonObject times;
+    // Keep the original offset and sub-second precision of an untouched field.
+    const auto parse = [this, &times](const QString &field, const QString &text) {
+        const auto original = m_current.value(field).toString();
+        if (!original.isEmpty() && reportLocalTime(original) == text) {
+            times[field] = original;
+            return QDateTime::fromString(original, Qt::ISODate);
+        }
+        const auto local = QDateTime::fromString(text, reportDateFormat);
+        if (!local.isValid() || local.toString(reportDateFormat) != text)
+            return QDateTime{};
+        times[field] = local.toUTC().toString(Qt::ISODate);
+        return local;
+    };
+    const auto first = parse("started", start.trimmed());
+    const auto last = parse("finished", end.trimmed());
+    if (!first.isValid() || !last.isValid() || last < first) {
+        emit adminReportResult("Verifique as datas e horas. O fim não pode ser anterior ao início.");
+        return;
+    }
+    submitAdminReportAction(id, revision, times);
+}
+
+void Lem::submitAdminReportAction(const QString &id, int revision, QJsonObject times) {
+    const bool closing = times.isEmpty();
+    const auto owner = m_current.value("owner_id").toString();
+    if (reportActionBlocked() || m_user.value("role") != "admin" || id.isEmpty() ||
+        id != m_current.value("id").toString() || revision < 1 || revision != m_current.value("revision").toInt() ||
+        m_current.value("status") != (closing ? "draft" : "closed") ||
+        m_current.value("correction").toObject().value("state") == "editing" ||
+        m_current.value("dirty").toBool() || m_current.value("_conflict").toBool() || !online()) {
+        emit adminReportResult("Atualize o report e confirme que está ligado ao servidor.");
+        return;
+    }
+    m_busy = true;
+    emit changed();
+    times["base_revision"] = revision;
+    request(
+        "POST", "/api/reports/" + id + (closing ? "/admin-close" : "/times"), compact(times),
+        [this, id, revision, owner, closing](QByteArray data) {
+            auto report = QJsonDocument::fromJson(data).object();
+            const int received = report.value("revision").toInt();
+            if (report.value("status") != "closed" || report.value("owner_id").toString() != owner ||
+                (received != revision + 1 && (closing || received != revision)) ||
+                m_current.value("id").toString() != id || !validRemoteReport(report, id)) {
+                m_busy = false;
+                status("Não foi possível confirmar a operação. Atualize o report.");
+                emit adminReportResult(m_message);
+                return;
+            }
+            report["dirty"] = false;
+            if (!getPhotos(report, id)) {
+                emit adminReportResult(m_message);
+                return;
+            }
+            status(closing ? "Report fechado. O técnico manteve a propriedade." : "Datas do report guardadas.");
+            emit adminReportResult({});
+        },
+        "application/json",
+        [this](int code, QString message) {
+            m_busy = false;
+            const auto detail = QJsonDocument::fromJson(message.toUtf8()).object().value("detail");
+            QString reason = detail.isString() ? detail.toString() : detail.toObject().value("message").toString();
+            const auto items = detail.toObject().value("items").toArray();
+            if (!items.isEmpty())
+                reason += " · " + items.first().toString();
+            if (reason.isEmpty())
+                reason = code == 404 ? "Atualize o servidor e o report." : "Verifique a ligação e atualize o report.";
+            status(reason);
+            emit adminReportResult(reason);
+        });
+}
+
 // Require a clean server-backed draft and submit the exact revision being transferred.
 void Lem::transferReport(QString ownerId) {
     if (reportActionBlocked() || m_current.isEmpty() || m_user["role"].toString() != "admin" ||

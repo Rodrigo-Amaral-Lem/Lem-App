@@ -1816,8 +1816,11 @@ ApplicationWindow {
         const details = record.details || {};
         const source = details.source || {};
         const rows = Object.keys(source).length
-            ? Object.keys(source).filter(k => k !== "Station ID").map(k => ({label: k, value: lem.connectorText(String(source[k] === null ? "" : source[k]))}))
+            ? Object.keys(source).filter(k => k !== "Station ID" && !["operador", "operador atual", "operator", "current operator"].includes(k.trim().toLowerCase()))
+                .map(k => ({label: k, value: lem.connectorText(String(source[k] === null ? "" : source[k]))}))
             : Object.keys(details).filter(k => k !== "source").map(k => ({label: (fields.find(f => f.key === k) || {}).label || k, value: lem.connectorText(String(details[k] === null ? "" : details[k]))}));
+        if (Object.keys(source).length && details.operator !== undefined)
+            rows.unshift({label: "Operador atual", value: details.operator});
         if (record.contract_notes !== undefined) rows.push({label: "Notas", value: record.contract_notes});
         return rows;
     }
@@ -1871,6 +1874,10 @@ ApplicationWindow {
             columns[key && !Object.prototype.hasOwnProperty.call(columns, key) ? key : "extra." + header] = header;
         }
         if (!columns.external_id) {
+            if (pcveImportDialog.corrective && sheet.name === lem.importInfo.sheets[0].name) {
+                pcveImportDialog.previewSheet(sheet.name, 0, {});
+                return;
+            }
             pcveImportDialog.importNotice = "Use ID ou Identificador na primeira linha, ou o formato Stations.";
             return;
         }
@@ -2574,6 +2581,28 @@ ApplicationWindow {
                 }
             }
             SheetAction {
+                objectName: "adminCloseReportAction"
+                text: "Fechar pelo técnico…"
+                visible: lem.user.role === "admin" && win.reportData.status === "draft"
+                         && win.reportData.owner_id !== lem.user.id && !win.correctingReport
+                enabled: adminReportDialog.available && !win.reportData.work_item_recovery
+                onClicked: {
+                    reportMenu.close();
+                    adminReportDialog.prepare(true);
+                }
+            }
+            SheetAction {
+                objectName: "editClosedTimesAction"
+                text: "Editar início e fim…"
+                visible: lem.user.role === "admin" && win.reportData.status === "closed"
+                         && !win.correctingReport
+                enabled: adminReportDialog.available
+                onClicked: {
+                    reportMenu.close();
+                    adminReportDialog.prepare(false);
+                }
+            }
+            SheetAction {
                 objectName: "correctClosedReportAction"
                 text: "Corrigir report fechado…"
                 visible: !!lem.desktopCorrections && lem.user.role === "admin" && win.reportData.status === "closed" && !win.correctingReport
@@ -2822,6 +2851,131 @@ ApplicationWindow {
                 text: "Voltar à lista"
                 Layout.fillWidth: true
                 onClicked: draftSaveErrorDialog.close()
+            }
+        }
+    }
+    Dialog {
+        id: adminReportDialog
+        objectName: "adminReportDialog"
+        property bool closingDraft: false
+        property string reportId: ""
+        property int revision: 0
+        property string technician: ""
+        property string errorText: ""
+        readonly property bool available: lem.authenticated && lem.user.role === "admin"
+            && !win.reportNetworkActivity && win.reportData.revision > 0
+            && !win.reportData.dirty && !win.reportData._conflict
+        function prepare(closing) {
+            closingDraft = closing;
+            reportId = win.reportData.id;
+            revision = win.reportData.revision;
+            technician = win.reportData.technician || "Sem proprietário";
+            errorText = "";
+            if (!closing) {
+                adminStart.text = lem.reportLocalTime(win.reportData.started || "");
+                adminEnd.text = lem.reportLocalTime(win.reportData.finished || "");
+            }
+            open();
+            adminReportScroll.contentItem.contentY = 0;
+        }
+        title: closingDraft ? "Fechar pelo técnico" : "Editar início e fim"
+        modal: true
+        closePolicy: lem.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(540, win.width - 24)
+        height: Math.min(win.height - win.SafeArea.margins.top - win.SafeArea.margins.bottom - 24,
+                         closingDraft ? 370 : 470)
+        palette: lightPalette
+        Connections {
+            target: lem
+            ignoreUnknownSignals: true
+            function onAdminReportResult(error) {
+                if (!adminReportDialog.visible) return;
+                if (!error) {
+                    adminReportDialog.close();
+                    return;
+                }
+                adminReportDialog.errorText = error;
+                adminReportScroll.contentItem.contentY = 0;
+            }
+        }
+        contentItem: ColumnLayout {
+            ScrollView {
+                id: adminReportScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: adminReportScroll.availableWidth
+                    spacing: 8
+                    UiLabel {
+                        text: adminReportDialog.errorText
+                        visible: text.length > 0
+                        color: "#a32821"
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    UiLabel {
+                        text: "Técnico · " + adminReportDialog.technician
+                        textFormat: Text.PlainText
+                        font.bold: true
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    UiLabel {
+                        text: adminReportDialog.closingDraft
+                            ? "O servidor vai validar o rascunho sincronizado e fechá-lo com a hora atual. Confirme que o técnico já enviou todas as alterações. O report continua a pertencer ao técnico."
+                            : "Use a hora local deste dispositivo (DD/MM/AAAA HH:mm:ss). O ID e o técnico mantêm-se. A alteração fica registada."
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    UiLabel { text: "Início"; visible: !adminReportDialog.closingDraft }
+                    UiTextField {
+                        id: adminStart
+                        objectName: "adminReportStart"
+                        visible: !adminReportDialog.closingDraft
+                        Layout.fillWidth: true
+                        selectByMouse: true
+                        Accessible.name: "Início da intervenção"
+                    }
+                    UiLabel { text: "Fim"; visible: !adminReportDialog.closingDraft }
+                    UiTextField {
+                        id: adminEnd
+                        objectName: "adminReportEnd"
+                        visible: !adminReportDialog.closingDraft
+                        Layout.fillWidth: true
+                        selectByMouse: true
+                        Accessible.name: "Fim da intervenção"
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                UiButton {
+                    text: "Cancelar"
+                    enabled: !lem.busy
+                    onClicked: adminReportDialog.close()
+                }
+                UiButton {
+                    objectName: "confirmAdminReport"
+                    text: adminReportDialog.closingDraft ? "Fechar agora" : "Guardar datas"
+                    primary: true
+                    Layout.fillWidth: true
+                    enabled: adminReportDialog.available
+                        && adminReportDialog.reportId === win.reportData.id
+                        && adminReportDialog.revision === win.reportData.revision
+                    onClicked: {
+                        Qt.inputMethod.hide();
+                        if (adminReportDialog.closingDraft)
+                            lem.adminCloseReport(adminReportDialog.reportId, adminReportDialog.revision);
+                        else
+                            lem.editClosedTimes(adminReportDialog.reportId, adminReportDialog.revision,
+                                                adminStart.text, adminEnd.text);
+                    }
+                }
             }
         }
     }
@@ -3152,7 +3306,10 @@ ApplicationWindow {
         id: importPanel
         property bool stationsOnly: false
         property string idsContract: ""
+        property bool corrective: false
+        property alias currentOperator: operatorInput.text
         readonly property bool matches: !!lem.importInfo.station_catalogue === stationsOnly
+                                        && !!lem.importInfo.corrective === corrective
                                         && (lem.importInfo.ids_contract || "") === idsContract
         readonly property var sheets: matches ? (lem.importInfo.sheets || []) : []
         readonly property var preview: matches ? lem.importPreview : ({})
@@ -3165,7 +3322,10 @@ ApplicationWindow {
         signal previewRequested(var sheet)
         objectName: idsContract ? "contractIdsImportMappingBody" : stationsOnly ? "stationImportMappingBody" : "importMappingBody"
         visible: sheets.length > 0
-        onBatchChanged: if (batch) Qt.callLater(chooseSheet)
+        onBatchChanged: {
+            operatorInput.clear();
+            if (batch) Qt.callLater(chooseSheet);
+        }
         function chooseSheet() {
             let preferred = sheets.findIndex(sheet => !!sheet.recommended_mapping);
             if (preferred < 0)
@@ -3179,6 +3339,30 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             onActivated: lem.invalidatePreview()
+        }
+        UiLabel {
+            visible: !importPanel.stationsOnly
+            text: "Operador atual"
+            Layout.fillWidth: true
+        }
+        UiTextField {
+            id: operatorInput
+            objectName: importPanel.idsContract ? "idsCurrentOperator" : "importCurrentOperator"
+            visible: !importPanel.stationsOnly
+            placeholderText: "Opcional · todos os IDs"
+            Accessible.name: "Operador atual"
+            maximumLength: 32767
+            enabled: !lem.busy
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            onTextEdited: lem.invalidatePreview()
+        }
+        UiLabel {
+            visible: !importPanel.stationsOnly
+            text: "Se preencher, substitui o operador do Excel em todos os PCVEs importados. A ficha é partilhada entre contratos."
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
         }
         UiButton {
             implicitHeight: win.touchHeight
@@ -3320,12 +3504,10 @@ ApplicationWindow {
                 Layout.columnSpan: idsLayout.columns
                 Layout.fillWidth: true
             }
-            UiButton {
-                objectName: "importContractIds"
-                text: idsLayout.columns === 2 ? "Importar Excel…" : "Adicionar ou atualizar por Excel"
+            ContractExcelActions {
+                contractId: contractIdsDialog.contractId
                 enabled: contractIdsDialog.valid && !lem.busy
-                Layout.fillWidth: idsLayout.columns === 1
-                onClicked: pcveImportDialog.start(contractIdsDialog.contractId)
+                Layout.fillWidth: true
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -3418,6 +3600,33 @@ ApplicationWindow {
             }
         }
     }
+    component ContractExcelActions: RowLayout {
+        id: excelActions
+        required property string contractId
+        property bool corrective: false
+        UiButton {
+            objectName: excelActions.corrective ? "importCorrectiveIds" : "importContractIds"
+            text: "Importar Excel"
+            wrapText: true
+            implicitHeight: Math.max(win.touchHeight, implicitContentHeight + topPadding + bottomPadding)
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            onClicked: pcveImportDialog.start(excelActions.contractId, excelActions.corrective)
+        }
+        UiButton {
+            objectName: excelActions.corrective ? "exportCorrectiveIds" : "exportContractIds"
+            text: "Exportar Excel"
+            wrapText: true
+            implicitHeight: Math.max(win.touchHeight, implicitContentHeight + topPadding + bottomPadding)
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            onClicked: {
+                idsExcelSave.contractId = excelActions.contractId;
+                idsExcelSave.corrective = excelActions.corrective;
+                idsExcelSave.open();
+            }
+        }
+    }
     Dialog {
         id: membershipDialog
         property string contractId
@@ -3451,6 +3660,13 @@ ApplicationWindow {
         }
         contentItem: ColumnLayout {
             UiLabel { text: membershipDialog.contractName; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            ContractExcelActions {
+                visible: membershipDialog.corrective
+                contractId: membershipDialog.contractId
+                corrective: true
+                enabled: !lem.busy && !membershipDialog.loading && !membershipDialog.removal
+                Layout.fillWidth: true
+            }
             UiTextField { id: searchMembers; placeholderText: "Pesquisar ID"; Layout.fillWidth: true }
             UiLabel {
                 Layout.fillWidth: true
@@ -3915,24 +4131,33 @@ ApplicationWindow {
         property string importNotice: ""
         property bool importStarted: false
         property string contractId: ""
-        readonly property bool allowed: contractId ? contractIdsDialog.valid && contractBox.selectedId === contractId : win.canManagePcves
+        property bool corrective: false
+        readonly property bool allowed: corrective
+            ? lem.authenticated && lem.user.role === "admin" && membershipDialog.visible
+              && membershipDialog.corrective && membershipDialog.contractId === contractId
+            : contractId ? contractIdsDialog.valid && contractBox.selectedId === contractId : win.canManagePcves
         onAllowedChanged: if (visible && !allowed) close()
-        function start(cid) {
+        function start(cid, isCorrective = false) {
             contractId = cid;
+            corrective = isCorrective;
             importNotice = "";
-            importStarted = cid ? lem.importInfo.ids_contract === cid : !!lem.importInfo.station_catalogue;
+            importStarted = cid ? lem.importInfo.ids_contract === cid && !!lem.importInfo.corrective === corrective
+                                : !!lem.importInfo.station_catalogue;
             open();
+            pcveImportScroll.contentItem.contentY = 0;
         }
         Connections {
             target: lem
             function onExcelImported(summary) {
-                if (pcveImportDialog.visible && pcveImportDialog.importStarted)
+                if (pcveImportDialog.visible && pcveImportDialog.importStarted) {
                     pcveImportDialog.importNotice = summary;
+                    pcveImportScroll.contentItem.contentY = 0;
+                }
             }
         }
         function previewSheet(name, row, columns) {
             if (contractId)
-                lem.previewContractIds(contractId, name, row, columns);
+                lem.previewContractIds(contractId, name, row, columns, globalExcelPanel.currentOperator);
             else
                 lem.previewStationExcel(name, row, columns);
         }
@@ -3946,29 +4171,6 @@ ApplicationWindow {
         palette: lightPalette
         contentItem: ColumnLayout {
             spacing: 10
-            UiLabel {
-                text: pcveImportDialog.contractId
-                      ? "Contrato " + contractBox.selectedName + ". O Excel adiciona novos IDs e atualiza os dados dos existentes. Os IDs ausentes da folha continuam associados."
-                      : "Abra um Excel no formato Stations ou com ID ou Identificador no cabeçalho. A importação atualiza a ficha usada nos contratos."
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-            }
-            UiButton {
-                objectName: "openPcveExcel"
-                text: "Abrir Excel"
-                enabled: pcveImportDialog.allowed && !lem.busy
-                Layout.fillWidth: true
-                onClicked: stationExcelDialog.open()
-            }
-            UiLabel {
-                objectName: "pcveImportStatus"
-                text: pcveImportDialog.importNotice || (pcveImportDialog.importStarted ? lem.message : "")
-                textFormat: Text.PlainText
-                color: win.mutedInk
-                visible: text.length > 0
-                wrapMode: Text.WrapAnywhere
-                Layout.fillWidth: true
-            }
             ScrollView {
                 id: pcveImportScroll
                 Layout.fillWidth: true
@@ -3977,11 +4179,39 @@ ApplicationWindow {
                 clip: true
                 ColumnLayout {
                     width: pcveImportScroll.availableWidth
+                    spacing: 10
+                    UiLabel {
+                        text: pcveImportDialog.corrective
+                              ? membershipDialog.contractName + " · Use a folha exportada ou IDs do catálogo na coluna A, sem cabeçalho. Os IDs ausentes ficam associados."
+                              : pcveImportDialog.contractId
+                              ? contractBox.selectedName + " · O Excel adiciona ou atualiza IDs. Os IDs ausentes ficam associados."
+                              : "Abra um Excel no formato Stations ou com ID ou Identificador no cabeçalho. A importação atualiza a ficha usada nos contratos."
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    UiButton {
+                        objectName: "openPcveExcel"
+                        text: "Abrir Excel"
+                        enabled: pcveImportDialog.allowed && !lem.busy
+                        Layout.fillWidth: true
+                        onClicked: stationExcelDialog.open()
+                    }
+                    UiLabel {
+                        objectName: "pcveImportStatus"
+                        text: pcveImportDialog.importNotice || (pcveImportDialog.importStarted ? lem.message : "")
+                        textFormat: Text.PlainText
+                        color: win.mutedInk
+                        visible: text.length > 0
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
                     ExcelImportPanel {
                         id: globalExcelPanel
                         confirmInFooter: true
                         stationsOnly: !pcveImportDialog.contractId
                         idsContract: pcveImportDialog.contractId
+                        corrective: pcveImportDialog.corrective
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         onPreviewRequested: sheet => {
@@ -5228,10 +5458,20 @@ ApplicationWindow {
             pcveImportDialog.importNotice = "";
             pcveImportDialog.importStarted = true;
             if (pcveImportDialog.contractId && pcveImportDialog.allowed)
-                lem.analyseContractIds(selectedFile, pcveImportDialog.contractId);
+                lem.analyseContractIds(selectedFile, pcveImportDialog.contractId, pcveImportDialog.corrective);
             else if (!pcveImportDialog.contractId && pcveImportDialog.allowed)
                 lem.analyseStationExcel(selectedFile);
         }
+    }
+    FileDialog {
+        id: idsExcelSave
+        property string contractId
+        property bool corrective
+        title: "Exportar IDs do contrato"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "xlsx"
+        nameFilters: ["Excel (*.xlsx)"]
+        onAccepted: lem.exportContractIds(contractId, corrective, selectedFile)
     }
     FileDialog {
         id: exportDialog
@@ -7320,7 +7560,7 @@ ApplicationWindow {
                             onPreviewRequested: sheet => lem.previewExcel(sheet.name, 1, {},
                                 primaryLogo.currentIndex === 0 ? "" : primaryLogo.currentText,
                                 secondaryLogo.currentIndex === 0 ? "" : secondaryLogo.currentText,
-                                reportIssuer.currentText, reportIssuer.presentationRevision)
+                                reportIssuer.currentText, reportIssuer.presentationRevision, contractExcelPanel.currentOperator)
                         }
                     }
                     ColumnLayout {

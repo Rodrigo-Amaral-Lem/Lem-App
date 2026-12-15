@@ -555,7 +555,7 @@ QNetworkReply *Lem::request(QString method, QString path, QByteArray body, Callb
     if (path.endsWith("/route/preview") || path.endsWith("/route"))
         req.setRawHeader("X-Lem-Route-Attribution", "1");
     // The server sends nothing while it renders a PDF/ZIP with many photographs.
-    const bool exporting = path.endsWith("/pdf") || path.endsWith("/bundle") ||
+    const bool exporting = path.endsWith("/pdf") || path.endsWith("/bundle") || path.endsWith("/ids.xlsx") ||
                            path.endsWith("/route/preview") || path.endsWith("/route");
     req.setTransferTimeout(restoring ? 8000 : exporting ? 180000 : 30000);
     req.setHeader(QNetworkRequest::ContentTypeHeader, content);
@@ -3364,6 +3364,38 @@ void Lem::restoreContract(QString id) {
     });
 }
 
+static QString contractExcelPath(const QString &id, bool corrective) {
+    return (corrective ? "/api/corrective-contracts/" : "/api/contracts/") + id;
+}
+
+void Lem::exportContractIds(QString contractId, bool corrective, QUrl destination) {
+    if (m_busy || !authenticated() || m_user["role"] != "admin" || contractId.isEmpty() ||
+        (!corrective && contractId != m_contract) || !online() || destination.isEmpty())
+        return;
+    m_busy = true;
+    status("A exportar os IDs do contrato…");
+    const auto token = m_token;
+    request("GET", contractExcelPath(contractId, corrective) + "/ids.xlsx", {},
+            [this, token, destination](QByteArray data) {
+        m_busy = false;
+        if (token != m_token) return;
+        if (!data.startsWith("PK\003\004") || data.size() > 20 * 1024 * 1024) {
+            status("O servidor devolveu uma folha Excel inválida.");
+            return;
+        }
+        const auto path = localPath(destination);
+        bool saved;
+        if (path.startsWith("content:")) {
+            QFile file(path);
+            saved = file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.flush();
+        } else {
+            QSaveFile file(path);
+            saved = file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+        }
+        status(saved ? "IDs do contrato exportados para Excel." : "Não foi possível guardar o Excel.");
+    });
+}
+
 // Keep the workbook bytes in memory for analysis, preview and eventual commit.
 void Lem::analyseExcel(QUrl url) {
     beginExcelImport(url, false);
@@ -3373,12 +3405,12 @@ void Lem::analyseStationExcel(QUrl url) {
     if (canManageStations()) beginExcelImport(url, true);
 }
 
-void Lem::analyseContractIds(QUrl url, QString contractId) {
-    if (!contractId.isEmpty() && contractId == m_contract)
-        beginExcelImport(url, false, contractId);
+void Lem::analyseContractIds(QUrl url, QString contractId, bool corrective) {
+    if (!contractId.isEmpty() && (corrective || contractId == m_contract))
+        beginExcelImport(url, false, contractId, corrective);
 }
 
-void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
+void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract, bool corrective) {
     // Accepting a replacement in the picker retires the previous workbook even
     // if the new file cannot be opened, read or analysed. Cancelling never enters here.
     m_excel.clear();
@@ -3408,7 +3440,7 @@ void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
     m_excelName = "import.xlsx";
     m_busy = true;
     status("A analisar o Excel…");
-    multipart("POST", "/api/imports/analyse", {}, m_excelName, m_excel, [this, stationsOnly, idsContract](QByteArray data) {
+    multipart("POST", "/api/imports/analyse", {}, m_excelName, m_excel, [this, stationsOnly, idsContract, corrective](QByteArray data) {
         if (m_excel.isEmpty()) {
             m_busy = false;
             emit changed();
@@ -3418,6 +3450,7 @@ void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract) {
         if (stationsOnly || !idsContract.isEmpty()) {
             if (stationsOnly) m_importInfo["station_catalogue"] = true;
             else m_importInfo["ids_contract"] = idsContract;
+            if (corrective) m_importInfo["corrective"] = true;
             m_importInfo["batch_id"] = uuid();
             m_busy = false;
             status("Excel analisado. Pré-visualize os IDs antes de importar.");
@@ -3578,8 +3611,9 @@ QVariantList Lem::reportBrands() const {
     return QJsonDocument::fromJson(file.readAll()).array().toVariantList();
 }
 
-void Lem::previewExcel(QString sheet, int row, QVariantMap columns, QString primary, QString secondary, QString issuer, int brandingRevision) {
-    if (m_contract.isEmpty() || m_importInfo["station_catalogue"].toBool()) return;
+void Lem::previewExcel(QString sheet, int row, QVariantMap columns, QString primary, QString secondary,
+                       QString issuer, int brandingRevision, QString currentOperator) {
+    if (m_contract.isEmpty() || m_importInfo["station_catalogue"].toBool() || m_importInfo.contains("ids_contract")) return;
     QJsonObject mapping{
         {"sheet", sheet}, {"header_row", row}, {"columns", QJsonObject::fromVariantMap(columns)}};
     QJsonArray logos;
@@ -3588,13 +3622,18 @@ void Lem::previewExcel(QString sheet, int row, QVariantMap columns, QString prim
     mapping["report_logos"] = logos;
     if (!issuer.isEmpty()) mapping["report_issuer"] = issuer;
     if (brandingRevision >= 0) mapping["branding_revision"] = brandingRevision;
+    if (!currentOperator.trimmed().isEmpty()) mapping["current_operator"] = currentOperator.trimmed();
     previewImport("/api/contracts/" + m_contract + "/import", mapping);
 }
 
-void Lem::previewContractIds(QString contractId, QString sheet, int row, QVariantMap columns) {
-    if (contractId.isEmpty() || contractId != m_contract || m_importInfo["ids_contract"] != contractId) return;
-    previewImport("/api/contracts/" + contractId + "/import",
-                  {{"sheet", sheet}, {"header_row", row}, {"columns", QJsonObject::fromVariantMap(columns)}});
+void Lem::previewContractIds(QString contractId, QString sheet, int row, QVariantMap columns, QString currentOperator) {
+    const bool corrective = m_importInfo["corrective"].toBool();
+    if (contractId.isEmpty() || (!corrective && contractId != m_contract) || m_importInfo["ids_contract"] != contractId)
+        return;
+    QJsonObject mapping{{"sheet", sheet}, {"header_row", row}, {"columns", QJsonObject::fromVariantMap(columns)}};
+    if (corrective && row == 0) mapping["ids_only"] = true;
+    if (!currentOperator.trimmed().isEmpty()) mapping["current_operator"] = currentOperator.trimmed();
+    previewImport(contractExcelPath(contractId, corrective) + "/import", mapping);
 }
 
 void Lem::previewStationExcel(QString sheet, int row, QVariantMap columns) {
@@ -3625,6 +3664,16 @@ void Lem::previewImport(const QString &path, QJsonObject mapping) {
                       status("O servidor devolveu uma pré-visualização inválida.");
                       return;
                   }
+                  // Older APIs ignore unknown mapping options. Never silently commit a different operator.
+                  const auto expected = m_mapping.value("current_operator").toString();
+                  if (!expected.isEmpty()) {
+                      for (const auto &row : preview["records"].toArray()) {
+                          if (row.toObject()["details"].toObject()["operator"] != expected) {
+                              status("Atualize o servidor para aplicar o operador a todos os IDs.");
+                              return;
+                          }
+                      }
+                  }
                   m_preview = preview;
                   status("Pré-visualização pronta. Confira os IDs antes de importar.");
               });
@@ -3632,9 +3681,11 @@ void Lem::previewImport(const QString &path, QJsonObject mapping) {
 
 void Lem::commitExcel() {
     const bool stationsOnly = m_importInfo["station_catalogue"].toBool();
-    const auto path = stationsOnly ? QString("/api/stations/import") : "/api/contracts/" + m_contract + "/import";
+    const bool corrective = m_importInfo["corrective"].toBool();
+    const auto cid = corrective ? m_importInfo["ids_contract"].toString() : m_contract;
+    const auto path = stationsOnly ? QString("/api/stations/import") : contractExcelPath(cid, corrective) + "/import";
     if (m_busy || m_user["role"] != "admin" || m_excelImportPath != path ||
-        (stationsOnly ? !canManageStations() : m_contract.isEmpty()) ||
+        (stationsOnly ? !canManageStations() : cid.isEmpty()) ||
         m_preview["records"].toArray().isEmpty() || !m_preview["errors"].toArray().isEmpty() || !online())
         return;
     m_busy = true;
@@ -3642,7 +3693,7 @@ void Lem::commitExcel() {
     const QList<QPair<QString, QString>> fields{{"mapping", QString::fromUtf8(json(m_mapping))},
                                                 {"commit", "true"}, {"operation_id", m_preview["operation_id"].toString()}};
     multipart("POST", path, fields,
-              m_excelName, m_excel, [this, stationsOnly](QByteArray data) {
+              m_excelName, m_excel, [this, stationsOnly, corrective, cid](QByteArray data) {
                   m_busy = false;
                   const auto outcome = QJsonDocument::fromJson(data).object();
                   if (outcome["created"].toInt(-1) < 0 || outcome["updated"].toInt(-1) < 0) {
@@ -3658,6 +3709,7 @@ void Lem::commitExcel() {
                          .arg(outcome["created"].toInt()).arg(outcome["updated"].toInt());
                   status(summary);
                   emit excelImported(summary);
+                  if (corrective) loadMemberships(cid, true);
                   refreshStations();
                   if (!stationsOnly) refresh();
               });

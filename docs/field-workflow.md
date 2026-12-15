@@ -34,7 +34,7 @@ Open the station's **Corretivas** or **Comissionamentos** for individual visits.
 Technicians can create their own out-of-contract corrective visits. Administrators manage
 corrective contracts under **Gestão → Contratos de corretivas**.
 **Relatórios associados** lists the reports you can read through direct contract assignments or work-order visits. Back returns to the same PCVE and scroll position. Offline, it shows reports saved on this device.
-Select a contract and open **Gestão → Contratos de preventivas → Gerir IDs do contrato**. Use **Adicionar ou atualizar por Excel** to add memberships and update the central PCVE records shared by every linked contract. On desktop, **Editar** opens the same central record. **Retirar** starts the 14-day recovery period for that ID and its reports. Open **Recuperar IDs retirados → Recuperar**, or reimport the ID before the deadline. A later reimport starts work on the ID with its expired reports removed.
+Select a contract and open **Gestão → Contratos de preventivas → Gerir IDs do contrato**. Use **Exportar Excel** to save the contract workbook. Edit the rows to update and choose **Importar Excel** on the same contract. Both preventive and corrective imports preserve omitted IDs and attached reports. **Operador atual** overrides the spreadsheet operator on every imported row when filled. Check the preview before applying changes to the shared PCVE records. Corrective contracts require existing catalogue IDs and explicit recovery of removed memberships. On desktop, **Editar** opens the same central record. **Retirar** starts the 14-day recovery period for that ID and its reports. Open **Recuperar IDs retirados → Recuperar**, or reimport the ID before the deadline. A later reimport starts work on the ID with its expired reports removed.
 A closed report on the contract equipment card shows its local closing day, month and hour. For example, `30_03_16` means 30 March at 16:00–16:59.
 Use the postal address and coordinates for navigation. The site-name field is omitted.
 
@@ -87,8 +87,11 @@ The application validates closure locally; the server validates again after sync
 report marked closed locally can still have pending upload work. Confirm the synchronization state
 before clearing data or changing devices.
 
-Only the current owner can change answers/evidence or close/send a report, including when the
-viewer is an administrator. Other authorized users can read and download it. Manual synchronization
+Only the current owner can edit answers or evidence. Administrators can use **Fechar pelo técnico…**
+to close another owner's synchronized draft at server time. Check that the technician has synced
+all work first. Closure still validates required answers, photos and signatures. On a closed report,
+**Editar início e fim…** saves local device times as UTC without changing its ID, owner or attachments.
+Both actions require a current revision and are audited. Other authorized users can read and download it. Manual synchronization
 also receives current catalogue data and refreshes an open report without local edits, so a report
 closed by its owner is shown as closed on the viewing device. Local unsent work is preserved if
 another device changes the report; resolve the reported conflict before continuing.

@@ -2,7 +2,7 @@
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 cmake_minimum_required(VERSION 3.25)
-project(Lem VERSION 0.18.1 LANGUAGES CXX)
+project(Lem VERSION 0.19.0 LANGUAGES CXX)
 set(LEM_PRERELEASE "" CACHE STRING "SemVer prerelease identifiers, for example rc.2")
 set(LEM_VERSION_NAME "${PROJECT_VERSION}")
 if(LEM_PRERELEASE)
@@ -11,7 +11,7 @@ if(LEM_PRERELEASE)
  endif()
  string(APPEND LEM_VERSION_NAME "-${LEM_PRERELEASE}")
 endif()
-set(LEM_VERSION_CODE 218 CACHE STRING "Increasing Android release code, including previews")
+set(LEM_VERSION_CODE 219 CACHE STRING "Increasing Android release code, including previews")
 if(NOT LEM_VERSION_CODE MATCHES "^[1-9][0-9]*$" OR LEM_VERSION_CODE GREATER 2100000000)
  message(FATAL_ERROR "Invalid Android version code")
 endif()
@@ -36,11 +36,10 @@ if(LEM_WINDOWS_STANDALONE AND MSVC)
 endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 QuickDialogs2 Network Concurrent Svg)
-# App-level response limits do not replace Qt's internal HTTP parser fix.
-# Patched vendor kits may retain 6.12.0: their backport must be verified separately.
-if(Qt6_VERSION VERSION_LESS "6.12.1")
- message(WARNING "Qt ${Qt6_VERSION}: verify/apply upstream CVE-2026-116337 Qt Network patches, or use Qt 6.12.1+ when available. Lem does not patch the installed Qt SDK. See docs/build-and-release.md.")
+# Qt Network must enforce both HTTP response limits before Lem receives data (CVE-2026-116337).
+find_package(Qt6 6.12.1 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 QuickDialogs2 Network Concurrent Svg)
+if(NOT Qt6Network_VERSION VERSION_GREATER_EQUAL "6.12.1")
+ message(FATAL_ERROR "Qt Network 6.12.1 or later is required (CVE-2026-116337). Check the selected Qt kit and use a fresh build directory.")
 endif()
 qt_standard_project_setup(REQUIRES 6.12)
 # The standalone Qt/cache lives under app/build. Scanning generated Qt sources
@@ -74,7 +73,8 @@ if(release_platform)
 endif()
 # Build receipts use the values passed to the executable and Android manifest.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/lem-release.json"
- "{\"version\":\"${LEM_VERSION_NAME}\",\"auth\":\"${LEM_AUTH_MODE}\",\"target\":\"${release_platform}\",\"android_code\":${LEM_VERSION_CODE}}\n")
+ "{\"version\":\"${LEM_VERSION_NAME}\",\"auth\":\"${LEM_AUTH_MODE}\",\"target\":\"${release_platform}\","
+ "\"android_code\":${LEM_VERSION_CODE},\"qt_network_version\":\"${Qt6Network_VERSION}\"}\n")
 if(LEM_AUTH_MODE STREQUAL "entra")
  target_compile_definitions(Lem PRIVATE LEM_ENTRA_AUTH)
 endif()

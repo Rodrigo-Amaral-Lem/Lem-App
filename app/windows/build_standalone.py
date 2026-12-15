@@ -19,6 +19,7 @@ import threading
 
 APP = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD = Path('build/windows-static')
+MINIMUM_QT = (6, 12, 1)
 MODULES = ('', 'Core', 'Gui', 'Widgets', 'Network', 'Concurrent', 'Qml', 'Quick', 'QuickControls2', 'QuickDialogs2', 'ShaderTools', 'Svg')
 SOURCE_MODULES = ('qtbase', 'qtshadertools', 'qtdeclarative', 'qtsvg')
 # The builder runs CMake explicitly before shortening paths. Ninja must use
@@ -277,12 +278,15 @@ class Builder:
         self.info = None
         for candidate in choices:
             info = qt_info(candidate)
-            if info and info['static'] and info['x64'] and info['complete'] and version(info['version']) >= (6, 12, 0) and bool(info['gcc']) == (self.args.compiler == 'MinGW'):
+            if not info or version(info['version']) < MINIMUM_QT:
+                continue
+            matches_compiler = bool(info['gcc']) == (self.args.compiler == 'MinGW')
+            if info['static'] and info['x64'] and info['complete'] and matches_compiler:
                 self.prefix, self.info = candidate, info
                 break
         if explicit and self.prefix is None and Path(explicit).exists() and any(Path(explicit).iterdir()):
             if not (inside(Path(explicit), self.build) and (self.qt_build / 'lem-static-config.json').is_file()):
-                raise BuildError('QtPrefix requires a complete static x64 Qt 6.12+ kit for this compiler, including Qt SVG. Shared installer kits cannot produce a single EXE.')
+                raise BuildError('QtPrefix requires a complete static x64 Qt 6.12.1+ kit for this compiler, including Qt SVG. Shared installer kits cannot produce a single EXE.')
         self.prefix = self.prefix or (Path(explicit).resolve() if explicit else local_prefix)
         if inside(self.build, self.prefix):
             raise BuildError('BuildDirectory cannot be inside the installed static Qt prefix.')
@@ -296,9 +300,9 @@ class Builder:
                 raise BuildError('QtBuild and QtPrefix must be separate subdirectories of BuildDirectory.')
             sources = [Path(self.args.qt_source).resolve()] if self.args.qt_source else [path for root in self.roots for path in [root / 'Src', *root.glob('*/Src')]]
             available = [(source_version(path), path) for path in sources]
-            available = [(value, path) for value, path in available if value and version(value) >= (6, 12, 0)]
+            available = [(value, path) for value, path in available if value and version(value) >= MINIMUM_QT]
             if not available:
-                raise BuildError('No installed Qt 6.12+ sources found. Install Sources with Qt Maintenance Tool or pass -QtSource, or supply an existing static -QtPrefix.')
+                raise BuildError('No installed Qt 6.12.1+ sources found. Install Sources with Qt Maintenance Tool or pass -QtSource, or supply an existing static -QtPrefix.')
             self.qt_version, self.source = max(available, key=lambda item: version(item[0]))
             if inside(self.build, self.source) or inside(self.source, self.build):
                 raise BuildError('Installed Qt sources must be separate from generated build files.')

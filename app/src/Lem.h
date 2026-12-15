@@ -287,6 +287,9 @@ class Lem : public QObject {
     // Administrator transfers and protected offline conflict recovery.
     Q_INVOKABLE void loadReportOwners();
     Q_INVOKABLE void transferReport(QString ownerId);
+    Q_INVOKABLE QString reportLocalTime(QString instant) const;
+    Q_INVOKABLE void adminCloseReport(QString id, int revision);
+    Q_INVOKABLE void editClosedTimes(QString id, int revision, QString start, QString end);
     Q_INVOKABLE void viewServerReport();
     Q_INVOKABLE void useServerReport();
     Q_INVOKABLE void copyLocalReport();
@@ -313,12 +316,16 @@ class Lem : public QObject {
                                       int membershipRevision);
     Q_INVOKABLE void restoreContract(QString id);
     Q_INVOKABLE void analyseExcel(QUrl file);
-    Q_INVOKABLE void analyseContractIds(QUrl file, QString contractId);
-    Q_INVOKABLE void previewContractIds(QString contractId, QString sheet, int row, QVariantMap columns);
+    Q_INVOKABLE void exportContractIds(QString contractId, bool corrective, QUrl destination);
+    Q_INVOKABLE void analyseContractIds(QUrl file, QString contractId, bool corrective = false);
+    Q_INVOKABLE void previewContractIds(QString contractId, QString sheet, int row, QVariantMap columns,
+                                        QString currentOperator = "");
     Q_INVOKABLE void analyseStationExcel(QUrl file);
     Q_INVOKABLE void previewStationExcel(QString sheet, int row, QVariantMap columns);
     Q_INVOKABLE QVariantList reportBrands() const;
-    Q_INVOKABLE void previewExcel(QString sheet, int row, QVariantMap columns, QString primary = "", QString secondary = "", QString issuer = "", int brandingRevision = -1);
+    Q_INVOKABLE void previewExcel(QString sheet, int row, QVariantMap columns, QString primary = "",
+                                  QString secondary = "", QString issuer = "", int brandingRevision = -1,
+                                  QString currentOperator = "");
     Q_INVOKABLE void saveReportPresentation(QString issuer, QString primary, QString secondary, int revision);
     Q_INVOKABLE void commitExcel();
     Q_INVOKABLE void invalidatePreview() {
@@ -361,6 +368,7 @@ class Lem : public QObject {
     void contractNotesReceived(QVariantMap record, bool saved);
     void contractNotesFailed(QString contractId, QString chargerId, int code, QString message, bool saving);
     void excelImported(QString summary);
+    void adminReportResult(QString error);
     void ownPasswordChangeFinished(bool saved, QString message);
     void currentChanged();
     void photosChanged();
@@ -525,7 +533,7 @@ class Lem : public QObject {
     void exchangeContractNotes(const QString &contractId, const QString &chargerId, const QJsonObject &edit);
     void applyStationRecords(const QJsonArray &records, bool complete = false, QJsonArray *memberships = nullptr);
     bool canManageStations() const;
-    void beginExcelImport(QUrl file, bool stationsOnly, QString idsContract = {});
+    void beginExcelImport(QUrl file, bool stationsOnly, QString idsContract = {}, bool corrective = false);
     void previewImport(const QString &path, QJsonObject mapping);
     void fetchPhotoForReport(QString reportId, QString photoId);
     void pumpPhotoBatch();
@@ -548,6 +556,7 @@ class Lem : public QObject {
     void syncPhotos(int index, QJsonObject report, int photoIndex);
     static bool validRemoteReport(const QJsonObject &report, const QString &expectedId);
     bool getPhotos(QJsonObject report, const QString &expectedId);
+    void submitAdminReportAction(const QString &id, int revision, QJsonObject times);
     QString localPath(QUrl url) const;
     QNetworkAccessManager net;
     QString m_root, m_server = ServerSettings::defaultUrl(), m_message, m_token, m_contract;

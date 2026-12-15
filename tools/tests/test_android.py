@@ -25,6 +25,7 @@ class AndroidTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         args = android.parser().parse_args(["build", "--qt-root", str(self.root / "Qt"),
+                                            "--qt-host", str(self.root / "Qt" / android.QT_VERSION / "host"),
                                             "--sdk", str(self.root / "Sdk"),
                                             "--build-dir", str(self.root / "build"),
                                             "--cache-dir", str(self.root / "cache")])
@@ -113,8 +114,9 @@ class AndroidTests(unittest.TestCase):
             self.task.guard_build(self.task.build, {"abi": "x86_64"})
 
     def test_batch_paths_are_quoted_and_expansions_rejected(self):
-        args = android.batch_command(["C:/SDK & tools/bin/sdkmanager.bat", "--sdk_root=C:/SDK & tools", "ndk;27.2.12479018"])
-        self.assertTrue(args.endswith('""C:/SDK & tools/bin/sdkmanager.bat" "--sdk_root=C:/SDK & tools" "ndk;27.2.12479018""'))
+        args = android.batch_command(["C:/SDK & tools/bin/sdkmanager.bat", "--sdk_root=C:/SDK & tools",
+                                      f"ndk;{android.NDK_VERSION}"])
+        self.assertTrue(args.endswith('""C:/SDK & tools/bin/sdkmanager.bat" "--sdk_root=C:/SDK & tools" "ndk;30.0.16248370""'))
         for path in ("C:/SDK%PATH%", "a!b", 'a"b', "a\nb"):
             with self.subTest(path=path), self.assertRaises(android.ToolError):
                 android.batch_command([path])
@@ -184,8 +186,22 @@ class AndroidTests(unittest.TestCase):
             android.extract_zip(archive, self.root / "extract")
         self.assertFalse((self.root / "escaped").exists())
 
+    def test_qt_network_minimum_before_bootstrap(self):
+        self.assertEqual(self.task.args.qt_version, "6.12.1")
+        with patch.object(android, "Android") as build, patch("sys.stderr", new_callable=io.StringIO) as error:
+            with self.assertRaises(SystemExit):
+                android.main(["build", "--qt-version", "6.12.0"])
+            self.assertIn("6.12.1", error.getvalue())
+            build.assert_not_called()
+
     def test_qt_version_mismatch_is_reported_before_build(self):
-        self.file("Qt/6.12.0/" + ("mingw_64" if self.task.windows else "gcc_64") + "/mkspecs/qconfig.pri", "QT_VERSION = 6.11.3\n")
+        self.file(self.task.host / "mkspecs/qconfig.pri", "QT_VERSION = 6.12.0\n")
+        with self.assertRaisesRegex(android.ToolError, "must match"):
+            self.task.qt()
+
+    def test_old_android_kit_rejected_with_fixed_host(self):
+        self.file(self.task.host / "mkspecs/qconfig.pri", "QT_VERSION = 6.12.1\n")
+        self.file(self.task.target / "mkspecs/qconfig.pri", "QT_VERSION = 6.12.0\n")
         with self.assertRaisesRegex(android.ToolError, "must match"):
             self.task.qt()
 
@@ -218,8 +234,10 @@ class AndroidTests(unittest.TestCase):
             if "-android-abis" in args:
                 self.assertIn(str(self.task.host / "bin"), self.task.env["PATH"])
             return subprocess.CompletedProcess(args, 0, "")
-        with patch.object(self.task, "git", return_value="git"), patch.object(android.shutil, "which", return_value="tool"), patch.object(android, "download", return_value=self.root / "patch.diff"), patch.object(self.task, "run", side_effect=run):
+        with patch.object(self.task, "git", return_value="git"), patch.object(android.shutil, "which", return_value="tool"), patch.object(self.task, "run", side_effect=run):
             self.task.build_qt([self.task.host, self.task.target])
+        clone = next(c for c in commands if "clone" in c)
+        self.assertEqual(clone[clone.index("--branch") + 1], "v6.12.1")
         configured = [c for c in commands if "-opensource" in c]
         self.assertEqual(len(configured), 2)
         self.assertNotIn("-android-abis", configured[0])

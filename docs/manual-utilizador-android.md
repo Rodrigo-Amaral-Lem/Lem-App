@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Versão 0.18.1 · Edição 2.35 · 14 de dezembro de 2026
+Android · Versão 0.19.0 · Edição 2.36 · 15 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -91,7 +91,16 @@ O número de cada opção conta os IDs do contrato antes da pesquisa. Um ID com 
 
 Em **Gestão → Contratos de preventivas**, selecione o contrato e escolha **Modificar contrato**. Corrija a empresa, o ano, o semestre ou o tipo e escolha **Guardar alterações**. A app apresenta o nome formado a partir desses campos. Os IDs e o histórico continuam associados ao mesmo contrato. Se outro administrador já o tiver alterado, atualize os dados e reveja os campos antes de voltar a guardar.
 
-Em **Gerir IDs do contrato**, pesquise um ID ou abra o funil. O filtro desta janela é independente do filtro de **Contratos**. Para importar a folha, escolha **Adicionar ou atualizar por Excel** ou **Importar Excel…** na vista compacta.
+Em **Gerir IDs do contrato**, pesquise um ID ou abra o funil. O filtro desta janela é independente do filtro de **Contratos**.
+
+### Atualizar os IDs por Excel
+
+1. Em **Gestão**, abra os IDs do contrato de preventivas ou de corretivas. Escolha **Exportar Excel** e guarde a folha. Mantenha os cabeçalhos e os IDs como texto, incluindo os zeros à esquerda.
+2. Corrija os dados e escolha **Importar Excel** no mesmo contrato. Pode deixar na folha apenas as linhas a atualizar. Os IDs omitidos continuam no contrato e os relatórios associados mantêm-se.
+3. Para atribuir o mesmo operador a todas as linhas importadas, preencha **Operador atual**. Este valor prevalece sobre a coluna do Excel. Deixe o campo vazio para usar os valores da folha.
+4. Verifique a pré-visualização antes de confirmar. A ficha do PCVE é partilhada pelos contratos. Os dados de identificação já verificados ficam protegidos.
+
+Nas corretivas, os IDs têm de existir no catálogo. Também pode usar a lista original sem cabeçalho. Para voltar a incluir um ID retirado, escolha **Recuperar**.
 
 ### Consultar PCVEs
 
@@ -321,9 +330,15 @@ Uma medição com apenas OK/NOK pode continuar incompleta. Um vídeo, ou uma fot
 
 As sugestões de observação para N/A estão listadas na secção 14.
 
+### Fechar pelo técnico e acertar as horas
+
+Se o técnico se esqueceu de fechar o relatório, confirme primeiro que sincronizou o trabalho. Como administrador, abra o rascunho do técnico, escolha **Fechar pelo técnico…** no menu do report e confirme em **Fechar agora**. O servidor usa a hora desse momento e apenas os dados que recebeu. Continuam a ser necessárias as respostas, fotografias e assinaturas obrigatórias.
+
+Para corrigir o horário, abra o relatório fechado e escolha **Editar início e fim…**. Indique as datas e horas locais do dispositivo no formato **DD/MM/AAAA HH:mm:ss** e escolha **Guardar datas**. O relatório mantém o ID, o técnico e os anexos. A alteração fica registada. Se outra pessoa tiver feito alterações, atualize o relatório antes de repetir.
+
 ### Depois do fecho
 
-O relatório fechado passa a ser consultado como registo da intervenção. Um administrador pode criar uma correção no desktop; essa cópia passa ao formulário e regras atuais. O original mantém-se até a correção ser aceite. O estado de fecho no dispositivo pode anteceder a confirmação pelo servidor. Antes de considerar o trabalho entregue, siga a verificação da secção 10.
+O relatório fechado passa a ser consultado como registo da intervenção. Para corrigir o conteúdo, um administrador pode criar uma cópia no computador. Essa cópia passa ao formulário e às regras atuais. O original mantém-se até a correção ser aceite. O estado de fecho no dispositivo pode anteceder a confirmação pelo servidor. Antes de considerar o trabalho entregue, siga a verificação da secção 10.
 
 ## 10 Confirmar a sincronização
 

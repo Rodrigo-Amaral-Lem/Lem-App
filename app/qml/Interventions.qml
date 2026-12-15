@@ -116,6 +116,7 @@ ScrollView {
         start.text = record ? record.start : controller.planningDay || Qt.formatDate(new Date(), "yyyy-MM-dd")
         end.text = record ? record.end : start.text
         workbook = ""
+        currentOperator.clear()
         message = ""
     }
     function submit() {
@@ -361,7 +362,17 @@ ScrollView {
             Line { text: "Validade (AAAA-MM-DD)" }
             Entry { id: start; placeholderText: "Data de início"; maximumLength: 10 }
             Entry { id: end; placeholderText: "Data de fim"; maximumLength: 10 }
-            Line { visible: !page.editingContract; text: "Na primeira folha do Excel, coloque um ID de PCVE por linha na coluna A, sem cabeçalho." }
+            Line { visible: !page.editingContract; text: "Use a folha exportada ou um ID do catálogo por linha na coluna A da primeira folha, sem cabeçalho." }
+            Line { visible: !page.editingContract; text: "Operador atual" }
+            Entry {
+                id: currentOperator
+                objectName: "correctiveCurrentOperator"
+                visible: !page.editingContract
+                placeholderText: "Opcional · todos os IDs"
+                Accessible.name: "Operador atual"
+                maximumLength: 32767
+            }
+            Line { visible: !page.editingContract; text: "Se preencher, substitui o operador do Excel em todos os PCVEs importados. A ficha é partilhada entre contratos." }
             Action { text: "Selecionar Excel"; visible: !page.editingContract; onClicked: picker.open() }
             Line { visible: !!page.workbook.toString(); text: page.workbook.toString().split("/").pop() }
             Action {
@@ -374,7 +385,10 @@ ScrollView {
                     if (page.editingContract) {
                         fields.previous = page.editingContract
                         page.controller.editContractDetails(page.requestId, true, fields)
-                    } else page.controller.importCorrectiveContract(page.requestId, fields, page.workbook)
+                    } else {
+                        fields.current_operator = currentOperator.text.trim()
+                        page.controller.importCorrectiveContract(page.requestId, fields, page.workbook)
+                    }
                 }
             }
         }

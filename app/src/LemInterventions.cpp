@@ -174,12 +174,15 @@ void Lem::importCorrectiveContract(QString id, QVariantMap fields, QUrl workbook
     }
     QList<QPair<QString, QString>> form;
     for (const auto &key : {"company", "name", "start", "end"}) form.append({key, fields.value(key).toString()});
+    const auto currentOperator = fields.value("current_operator").toString().trimmed();
+    if (!currentOperator.isEmpty()) form.append({"current_operator", currentOperator});
     const auto token = m_token;
     multipart("PUT", "/api/corrective-contracts/" + id, form, "contrato.xlsx", bytes,
         [this, token, id](QByteArray bytes) {
             if (token != m_token) return;
             const auto result = QJsonDocument::fromJson(bytes).object();
             const bool saved = result["id"] == id && result["count"].toInt() > 0;
+            if (saved) refreshStations();
             emit interventionSaved(id, saved, saved ? QString("Contrato criado com %1 IDs.").arg(result["count"].toInt())
                                                    : QStringLiteral("Confirmação inválida. Tente novamente."));
         }, [this, token, id](int, QString error) {

@@ -25,8 +25,8 @@ class InstalledBuild(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.sdk = self.root / 'Qt'
         self.output = self.root / 'app/build/windows-static'
-        self.source = self.sdk / '6.12.0/Src'
-        self.shared = self.sdk / '6.12.0/mingw_64'
+        self.source = self.sdk / '6.12.1/Src'
+        self.shared = self.sdk / '6.12.1/mingw_64'
         self.kit(self.shared, static=False)
         for name in ('Tools/CMake_64/bin/cmake.exe', 'Tools/Ninja/ninja.exe', 'Tools/mingw1510_64/bin/g++.exe',
                      'Tools/mingw1510_64/bin/gcc.exe', 'Tools/mingw1510_64/bin/windres.exe'):
@@ -34,7 +34,7 @@ class InstalledBuild(unittest.TestCase):
         for name in builder.SOURCE_MODULES:
             self.file(self.source / name / 'CMakeLists.txt')
         self.file(self.source / 'configure.bat')
-        self.file(self.source / 'qtbase/.cmake.conf', 'set(QT_REPO_MODULE_VERSION "6.12.0")')
+        self.file(self.source / 'qtbase/.cmake.conf', 'set(QT_REPO_MODULE_VERSION "6.12.1")')
         self.file(self.root / 'Programs/Git/usr/bin/perl.exe')
         self.env = {'PATH': '', 'ProgramFiles': str(self.root / 'Programs')}
         self.capture = patch.object(builder.Builder, 'capture', side_effect=self.probe)
@@ -48,8 +48,8 @@ class InstalledBuild(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
 
-    def kit(self, path, static=True, gcc='15.1.0', arch='x86_64'):
-        self.file(path / 'mkspecs/qconfig.pri', f'QT_VERSION = 6.12.0\nQT_ARCH = {arch}\nQT_CONFIG += {"static" if static else "shared"} release\n' +
+    def kit(self, path, static=True, gcc='15.1.0', arch='x86_64', version='6.12.1'):
+        self.file(path / 'mkspecs/qconfig.pri', f'QT_VERSION = {version}\nQT_ARCH = {arch}\nQT_CONFIG += {"static" if static else "shared"} release\n' +
                   ''.join(f'QT_GCC_{part}_VERSION = {number}\n' for part, number in zip(('MAJOR', 'MINOR', 'PATCH'), gcc.split('.'))))
         for module in builder.MODULES:
             self.file(path / f'lib/cmake/Qt6{module}/Qt6{module}Config.cmake')
@@ -141,7 +141,7 @@ class InstalledBuild(unittest.TestCase):
 
     def test_versioned_and_flat_kits_resolve_same_installer_root(self):
         self.assertEqual(builder.installed_root(self.shared), self.sdk)
-        self.assertEqual(builder.installed_root(self.sdk / '6.12.0-static'), self.sdk)
+        self.assertEqual(builder.installed_root(self.sdk / '6.12.1-static'), self.sdk)
 
     def test_long_dependency_paths_are_unique_short_and_idempotent(self):
         first = '  DEP_FILE = nested/' + 'x' * 180 + '.obj.d'
@@ -233,8 +233,25 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/paths.txt" "${{short_dir}}\\n${{core_dir}}")
         self.file(self.output / 'CMakeCache.txt', 'incomplete configuration')
         build.guard(self.output, 'marker.json', {'arguments': ['-DCMAKE_RC_COMPILER=C:/Qt/bin/windres.exe']})
 
+    def test_reject_static_kit_and_sources_before_qt_network_fix(self):
+        old = self.sdk / '6.12.0-static-mingw'
+        self.kit(old, version='6.12.0')
+        with self.assertRaisesRegex(builder.BuildError, '6.12.1'):
+            self.make('--qt-prefix', str(old)).discover()
+        self.file(self.source / 'qtbase/.cmake.conf', 'set(QT_REPO_MODULE_VERSION "6.12.0")')
+        with self.assertRaisesRegex(builder.BuildError, '6.12.1'):
+            self.make().discover()
+
+    def test_old_local_cache_does_not_override_fixed_static_kit(self):
+        self.kit(self.output / 'qt', version='6.12.0')
+        new = self.sdk / '6.12.1-static-mingw'
+        self.kit(new)
+        build = self.make().discover()
+        self.assertEqual(build.prefix, new)
+        self.assertFalse(build.build_qt)
+
     def test_existing_static_binary_used_without_sources_or_perl(self):
-        static = self.sdk / '6.12.0-static-mingw'
+        static = self.sdk / '6.12.1-static-mingw'
         self.kit(static)
         (self.source / 'configure.bat').unlink()
         (self.root / 'Programs/Git/usr/bin/perl.exe').unlink()
@@ -245,7 +262,7 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/paths.txt" "${{short_dir}}\\n${{core_dir}}")
         self.assertIsNone(build.perl)
 
     def test_local_static_install_wins_and_pending_install_resumes(self):
-        self.kit(self.sdk / '6.12.0-static-mingw')
+        self.kit(self.sdk / '6.12.1-static-mingw')
         self.kit(self.output / 'qt')
         build = self.make().discover()
         self.assertEqual(build.prefix, self.output / 'qt')
@@ -254,7 +271,7 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/paths.txt" "${{short_dir}}\\n${{core_dir}}")
         self.assertTrue(self.make().discover().build_qt)
 
     def test_force_rebuild_uses_local_prefix_even_with_external_static_kit(self):
-        self.kit(self.sdk / '6.12.0-static-mingw')
+        self.kit(self.sdk / '6.12.1-static-mingw')
         build = self.make('--build-qt').discover()
         self.assertTrue(build.build_qt)
         self.assertEqual(build.prefix, self.output / 'qt')
@@ -262,7 +279,7 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/paths.txt" "${{short_dir}}\\n${{core_dir}}")
     def test_reject_shared_explicit_prefix_and_wrong_compiler(self):
         with self.assertRaisesRegex(builder.BuildError, 'Shared installer'):
             self.make('--qt-prefix', str(self.shared)).discover()
-        static = self.sdk / '6.12.0-static-mingw'
+        static = self.sdk / '6.12.1-static-mingw'
         self.kit(static, gcc='13.1.0')
         with self.assertRaisesRegex(builder.BuildError, '13.1.0'):
             self.make('--qt-prefix', str(static)).discover()
