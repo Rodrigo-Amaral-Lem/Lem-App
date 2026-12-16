@@ -151,6 +151,48 @@ def check_page(name, panel_names):
     print("PASS:", name, "direction, animation, fixed header and always-visible top")
 
 
+def check_last_observation(view):
+    site = next(i for i, section in enumerate(values["sections"]) if section["id"] == "SITE")
+    js(f"reportScroll.forceActiveFocus(); selectSection({site})")
+    QTest.qWait(120)
+    notes = find_visual(w.contentItem(), "notes_SITE.06")
+    assert notes.isVisible() and not notes.property("text")
+
+    def editor_top():
+        return notes.mapToItem(view, QPoint(0, 0)).y()
+
+    # Focus can precede the Android keyboard. The initial reveal is limited by
+    # the end of the report until the keyboard adds its scroll margin.
+    js("reportScroll.contentY = reportScroll.contentHeight - reportScroll.height")
+    notes.forceActiveFocus()
+    QTest.qWait(420)
+    bottom = js("reportScroll.editorBottom")
+    assert editor_top() + notes.height() > bottom
+    view.setProperty("bottomMargin", view.height() - bottom)
+    for key in (Qt.Key.Key_T, Qt.Key.Key_Space):
+        QTest.qWait(120)
+        before = editor_top()
+        QTest.keyClick(w, key)
+        QTest.qWait(120)
+        after = editor_top()
+        assert abs(after - before) < 1, (before, after)
+        assert before + notes.height() <= bottom
+    assert notes.hasActiveFocus() and notes.property("text").lower() == "t "
+
+    # Hiding the keyboard can leave focus in the editor. Reopening it must
+    # reveal the same field again without waiting for another focus event.
+    view.setProperty("bottomMargin", 0)
+    js("reportScroll.returnToBounds()")
+    QTest.qWait(420)
+    assert editor_top() + notes.height() > bottom
+    view.setProperty("bottomMargin", view.height() - bottom)
+    QTest.qWait(120)
+    assert editor_top() + notes.height() <= bottom
+    js("reportScroll.forceActiveFocus()")
+    view.setProperty("bottomMargin", 0)
+    print("PASS: last observation settles before the first letter")
+
+
 def check_report_editor():
     original = copy.deepcopy(values["current"])
     js("androidCamera=true; showFeedback=false; sectionPositions=({}); selectSection(0)")
@@ -190,6 +232,7 @@ def check_report_editor():
     assert top + cursor.bottom() <= 330
     assert notes.property("text") == long_note
     assert notes.hasActiveFocus()
+    check_last_observation(view)
     js("reportScroll.forceActiveFocus(); selectSection(4)")
     QTest.qWait(180)
     measurement = find_visual(w.contentItem(), "value_MAN.13")

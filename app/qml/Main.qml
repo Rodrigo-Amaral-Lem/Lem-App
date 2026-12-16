@@ -6896,6 +6896,10 @@ ApplicationWindow {
                 function showEditor() {
                     revealEditor(editorBottom)
                 }
+                // At the last question, focus can arrive before the keyboard adds
+                // scroll range. With an empty keyboard rectangle editorBottom
+                // stays at half height, so retry as soon as the margin is available.
+                onBottomMarginChanged: if (bottomMargin > 0) Qt.callLater(showEditor)
                 onEditorBottomChanged: if (Qt.inputMethod.visible) Qt.callLater(showEditor)
                 // Bound to the actual final question, not a container's inferred extent.
                 contentHeight: {
