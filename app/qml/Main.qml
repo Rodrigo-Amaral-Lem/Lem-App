@@ -331,6 +331,15 @@ ApplicationWindow {
     readonly property bool shortReport: page === "report" && androidCamera && height <= 420
     property real touchHeight: (androidCamera || compact) ? 48 : 44
     property bool androidCamera: Qt.platform.os === "android"
+    // Qt's Android input delegate reports the visible window frame in native
+    // pixels. Convert those bounds before comparing them to QML coordinates.
+    readonly property real keyboardTop: {
+        const bounds = Qt.inputMethod.keyboardRectangle;
+        if (!androidCamera || !Qt.inputMethod.visible) return height;
+        if (bounds.height <= 0) return height / 2;
+        const scale = bounds.width > width + 1 ? Screen.devicePixelRatio : 1;
+        return Math.min(height, bounds.y / scale);
+    }
     // Android page chrome responds only to deliberate vertical page movement.
     // Dialog scrolling, group restoration and viewport resizing must not fake a gesture.
     property bool autoHideChrome: Qt.platform.os === "android"
@@ -1564,7 +1573,9 @@ ApplicationWindow {
     property string sectionReportId: win.reportData.id || ""
     property var sectionPositions: ({})
     property string focusedCheckpoint: ""
-    onSectionReportIdChanged: {
+    onSectionReportIdChanged: resetReportSection()
+    // A restore may change the checklist while retaining the current report ID.
+    function resetReportSection() {
         resetScrollChrome();
         sectionPositions = {};
         selectedSection = 0;
@@ -1573,7 +1584,7 @@ ApplicationWindow {
             reportScroll.contentY = 0;
         });
     }
-    // Save/restore each group's scroll offset and release deferred photograph synchronization.
+    // Navigation stays local. Only leaving the report releases deferred uploads.
     function selectSection(index) {
         if (index === selectedSection || index < 0 || index >= lem.sections.length)
             return;
@@ -1582,11 +1593,25 @@ ApplicationWindow {
         sectionPositions = positions;
         selectedSection = index;
         resetScrollChrome();
-        lem.reportSyncBoundary();
     }
     onSelectedSectionChanged: Qt.callLater(function () {
         reportScroll.contentY = Math.max(0, Math.min(sectionPositions[selectedSection] || 0, reportScroll.contentHeight - reportScroll.height));
     })
+    function questionCode(key) {
+        if (!key) return "";
+        for (const section of lem.sections) {
+            const item = section.items.find(row => row.id === key);
+            if (item) return item.display_code || key;
+        }
+        return key;
+    }
+    function copiedCodes(group) {
+        const codes = [];
+        for (const section of lem.sections)
+            for (const item of section.items)
+                if (item.copy_group === group) codes.push(item.display_code || item.id);
+        return codes.join(", ");
+    }
     function itemIssues(item) {
         const a = answerFor(item.id), value = String(a.value || "").trim(), issues = [];
         if (item.kind === "status" && String(a.value || "") && ["OK", "NOK", "NA"].indexOf(String(a.value)) < 0)
@@ -1621,12 +1646,14 @@ ApplicationWindow {
     function pendingItems() {
         const result = [];
         lem.sections.forEach(function (section, index) {
+            if (section.id === "ANT") return;
             section.items.forEach(function (item) {
                 const issues = itemIssues(item);
                 if (issues.length)
                     result.push({
                         section: index,
                         id: item.id,
+                        code: item.display_code || item.id,
                         label: item.label,
                         issues: issues.join(" • ")
                     });
@@ -1635,6 +1662,7 @@ ApplicationWindow {
         return result;
     }
     function groupMissing(section) {
+        if (section.id === "ANT") return 0;
         return section.items.filter(function (item) {
             return itemIssues(item).length > 0;
         }).length;
@@ -1644,7 +1672,7 @@ ApplicationWindow {
             return n + sectionAnswered(s);
         }, 0)
     readonly property int checklistItemCount: lem.sections.reduce(function (n, s) {
-            return n + s.items.length;
+            return n + (s.id === "ANT" ? 0 : s.items.length);
         }, 0)
     function totalAnswered() { return answeredItemCount; }
     function totalItems() { return checklistItemCount; }
@@ -1707,6 +1735,7 @@ ApplicationWindow {
         reviewDialog.open();
     }
     function sectionAnswered(section) {
+        if (section.id === "ANT") return 0;
         const answers = (win.reportData.payload || {}).answers || {};
         return section.items.filter(function (item) {
             const answer = answers[item.id];
@@ -1747,6 +1776,7 @@ ApplicationWindow {
                                        win.page === "orders" || win.page === "interventions" ||
                                        (win.page === "admin" && !contractIdsDialog.visible && !membershipDialog.visible &&
                                         !deleteContractDialog.visible && !deletedContractsDialog.visible && !resetPasswordDialog.visible))
+                 && !measurementDialog.visible && !qveCopyDialog.visible
                  && !reviewDialog.opened && !groupDialog.opened && !detailsDialog.opened && !pcveDetailsDialog.opened
                  && !pcveEditDialog.opened && !pcveImportDialog.opened && !contractNotesDialog.visible
                  && !photoPreview.opened && !cropDialog.opened && !removePhotoDialog.opened && !deleteReportDialog.opened
@@ -2141,23 +2171,245 @@ ApplicationWindow {
             if (lem.saveSignature(checkpoint, png)) close();
         }
     }
+    Popup {
+        id: measurementDialog
+        objectName: "measurementDialog"
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 10
+        property string reportId: ""
+        property string checkpoint: ""
+        property string displayCode: ""
+        property string copyGroup: ""
+        property string measurementId: ""
+        property bool independentAssessment: false
+        readonly property var photo: win.photographsFor(checkpoint)[0] || null
+        readonly property string unit: Measurements.unit(measurementId) || "MΩ"
+        readonly property string formatted: Measurements.format(measurementId, reading.text) || ""
+        readonly property bool canSave: !!formatted && !lem.busy && win.editing
+                                        && win.page === "report" && reportId === win.reportData.id
+                                        && (!copyGroup || lem.copyingGroup !== copyGroup)
+        readonly property real topEdge: win.SafeArea.margins.top + 6
+        readonly property real bottomEdge: Math.min(parent.height - win.SafeArea.margins.bottom, win.keyboardTop) - 6
+        readonly property bool singleRow: width >= 480 && bottomEdge - topEdge < 156
+        width: Math.min(700, parent.width - win.SafeArea.margins.left - win.SafeArea.margins.right - 16)
+        height: Math.min(photo ? 700 : editorActions.implicitHeight + 20, Math.max(0, bottomEdge - topEdge))
+        x: win.SafeArea.margins.left + (parent.width - win.SafeArea.margins.left - win.SafeArea.margins.right - width) / 2
+        y: topEdge + Math.max(0, bottomEdge - topEdge - height) / 2
+        function edit(card) {
+            reportId = win.reportData.id;
+            checkpoint = card.modelData.id;
+            displayCode = card.displayCode;
+            copyGroup = card.modelData.copy_group || "";
+            measurementId = card.measurementId;
+            independentAssessment = !!card.modelData.assessment_required;
+            reading.text = Measurements.notApplicable(card.answerValue) ? ""
+                          : Measurements.editorText(measurementId, card.answerValue);
+            open();
+        }
+        function saveReading() {
+            if (!canSave) return;
+            lem.answer(checkpoint, formatted, win.notesForDisplay(checkpoint), independentAssessment);
+            close();
+        }
+        onOpened: {
+            reading.forceActiveFocus();
+            reading.selectAll();
+            if (win.androidCamera) Qt.inputMethod.show();
+        }
+        onClosed: {
+            Qt.inputMethod.hide();
+            checkpoint = "";
+        }
+        background: Rectangle { color: "white"; radius: 12 }
+        contentItem: GridLayout {
+            columns: measurementDialog.width >= 480 && measurementDialog.height < 360 ? 2 : 1
+            columnSpacing: 10
+            rowSpacing: 8
+            Rectangle {
+                visible: !!measurementDialog.photo
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                color: win.softSurface
+                radius: 8
+                clip: true
+
+                Image {
+                    id: readingPhoto
+                    objectName: "measurementPhoto"
+                    width: parent.width
+                    height: parent.height
+                    source: (measurementDialog.photo || {}).path || ""
+                    asynchronous: true
+                    autoTransform: true
+                    fillMode: Image.PreserveAspectFit
+                    sourceSize.width: 1800
+                    sourceSize.height: 1800
+
+                    // Bound movement by the actual photograph, excluding the
+                    // margins left by PreserveAspectFit.
+                    readonly property real limitX: Math.max(0, (paintedWidth * readingPinch.persistentScale - width) / 2)
+                    readonly property real limitY: Math.max(0, (paintedHeight * readingPinch.persistentScale - height) / 2)
+                    function movePhoto(offsetX, offsetY) {
+                        x = Math.max(-limitX, Math.min(limitX, offsetX));
+                        y = Math.max(-limitY, Math.min(limitY, offsetY));
+                    }
+
+                    // Remember a point in the photograph, not screen pixels.
+                    // Rotation and keyboard changes can resize the view in stages.
+                    property point panFraction: Qt.point(0, 0)
+                    function rememberPan() {
+                        if (paintedWidth > 0 && paintedHeight > 0)
+                            panFraction = Qt.point(x / (paintedWidth * scale), y / (paintedHeight * scale));
+                    }
+                    function restorePan() {
+                        if (!readingPinch.active && !readingDrag.active)
+                            movePhoto(panFraction.x * paintedWidth * scale, panFraction.y * paintedHeight * scale);
+                    }
+                    onWidthChanged: Qt.callLater(restorePan)
+                    onHeightChanged: Qt.callLater(restorePan)
+                    onSourceChanged: {
+                        readingPinch.persistentScale = 1;
+                        scale = 1;
+                        panFraction = Qt.point(0, 0);
+                        movePhoto(0, 0);
+                    }
+                }
+
+                // Keep the detail enlarged after release so the installer can
+                // continue typing with the measurement field still focused.
+                PinchHandler {
+                    id: readingPinch
+                    target: readingPhoto
+                    enabled: measurementDialog.opened && readingPhoto.status === Image.Ready
+                    rotationAxis.enabled: false
+                    scaleAxis.minimum: 1
+                    scaleAxis.maximum: 8
+                    xAxis.minimum: -readingPhoto.limitX
+                    xAxis.maximum: readingPhoto.limitX
+                    yAxis.minimum: -readingPhoto.limitY
+                    yAxis.maximum: readingPhoto.limitY
+                    onActiveChanged: if (!active) readingPhoto.rememberPan()
+                }
+                DragHandler {
+                    id: readingDrag
+                    target: readingPhoto
+                    enabled: readingPinch.enabled && !readingPinch.active && readingPhoto.scale > 1
+                    maximumPointCount: 1
+                    xAxis.minimum: -readingPhoto.limitX
+                    xAxis.maximum: readingPhoto.limitX
+                    yAxis.minimum: -readingPhoto.limitY
+                    yAxis.maximum: readingPhoto.limitY
+                    cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    onActiveChanged: if (!active) readingPhoto.rememberPan()
+                }
+                WheelHandler {
+                    target: null
+                    enabled: !win.androidCamera && readingPinch.enabled && !readingPinch.active
+                    onWheel: event => {
+                        const steps = event.angleDelta.y / 120 || event.pixelDelta.y / 100;
+                        const next = Math.max(1, Math.min(readingPinch.scaleAxis.maximum,
+                                                        readingPhoto.scale * Math.pow(1.25, steps)));
+                        const ratio = next / readingPhoto.scale;
+                        const dx = event.x - readingPhoto.width / 2;
+                        const dy = event.y - readingPhoto.height / 2;
+                        const x = dx + (readingPhoto.x - dx) * ratio;
+                        const y = dy + (readingPhoto.y - dy) * ratio;
+                        readingPinch.persistentScale = next;
+                        readingPhoto.scale = next;
+                        readingPhoto.movePhoto(x, y);
+                        readingPhoto.rememberPan();
+                    }
+                }
+                UiLabel {
+                    anchors.centerIn: parent
+                    width: parent.width - 16
+                    visible: readingPhoto.status !== Image.Ready
+                    text: readingPhoto.status === Image.Loading ? "A abrir fotografia…"
+                          : "Fotografia indisponível. Descarregue as evidências do report."
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+            }
+            GridLayout {
+                id: editorActions
+                Layout.fillWidth: true
+                Layout.maximumWidth: parent.columns === 2 && measurementDialog.photo
+                                     ? (measurementDialog.singleRow ? 396 : 260) : 700
+                columns: measurementDialog.singleRow ? 2 : 1
+                columnSpacing: 6
+                rowSpacing: 6
+                RowLayout {
+                    Layout.fillWidth: true
+                    UiLabel {
+                        text: measurementDialog.displayCode
+                        font.bold: true
+                    }
+                    UiTextField {
+                        id: reading
+                        objectName: "measurementReading"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        placeholderText: "Valor"
+                        Accessible.name: measurementDialog.displayCode + ", valor em " + measurementDialog.unit
+                        selectByMouse: true
+                        inputMethodHints: Qt.ImhNoFullscreen | (Measurements.digits(measurementDialog.measurementId)
+                                          ? Qt.ImhFormattedNumbersOnly : Qt.ImhPreferNumbers)
+                        validator: RegularExpressionValidator {
+                            regularExpression: Measurements.editorPattern(measurementDialog.measurementId)
+                        }
+                        onAccepted: measurementDialog.saveReading()
+                    }
+                    UiLabel { text: measurementDialog.unit; font.bold: true }
+                }
+                UiLabel {
+                    Layout.fillWidth: true
+                    visible: !measurementDialog.singleRow && !!reading.text && !measurementDialog.formatted
+                    color: win.danger
+                    text: Measurements.integerReading(measurementDialog.measurementId)
+                          ? "Use até 6 algarismos, sem decimais." : "Verifique o valor."
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    UiButton {
+                        objectName: "cancelMeasurement"
+                        text: "Cancelar"
+                        destructive: true
+                        font.bold: true
+                        Layout.fillWidth: true
+                        onClicked: measurementDialog.close()
+                    }
+                    UiButton {
+                        objectName: "saveMeasurement"
+                        text: "Guardar"
+                        primary: true
+                        font.bold: true
+                        Layout.fillWidth: true
+                        enabled: measurementDialog.canSave
+                        onClicked: measurementDialog.saveReading()
+                    }
+                }
+            }
+        }
+    }
+
     Dialog {
         id: qveCopyDialog
         objectName: "qveCopyDialog"
         parent: Overlay.overlay
         property var sources: []
         property string scope: "QVE"
-        title: scope === "QVE" ? "Copiar QVE de outro carregador" : "Copiar Medições de outro carregador"
+        title: scope === "QVE" ? "Copiar QVE" : "Copiar medições"
         modal: true
         width: Math.min(620, win.width - 24)
         anchors.centerIn: parent
-        standardButtons: Dialog.Ok | Dialog.Cancel
         onOpened: {
             sources = scope === "QVE" ? lem.qveCopySources() : lem.measurementCopySources();
             qveSourceCombo.currentIndex = sources.length ? 0 : -1;
-            standardButton(Dialog.Ok).enabled = sources.length > 0;
-            standardButton(Dialog.Ok).implicitHeight = 48;
-            standardButton(Dialog.Cancel).implicitHeight = 48;
         }
         onAccepted: {
             if (qveSourceCombo.currentIndex >= 0) {
@@ -2168,23 +2420,88 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             UiLabel {
-                text: qveCopyDialog.scope === "QVE" ? "Confirme que os carregadores partilham o mesmo QVE. As respostas, observações e evidências deste grupo serão substituídas pelas da origem." : "As respostas, observações e evidências de MAN.04 a MAN.10 serão substituídas pelas da origem. Confirme que se aplicam a este carregador."
+                text: qveCopyDialog.scope === "QVE" ? "Confirme que o QVE é o mesmo. A cópia substitui as respostas, observações e evidências do QVE." : "A cópia substitui as respostas, observações e evidências dos itens " + win.copiedCodes("MAN") + ". Confirme que se aplicam a este carregador."
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }
-            ComboBox {
+            UiLabel {
+                text: "Escolha o carregador de origem"
+                font.bold: true
+                color: win.brandPrimary
+                visible: qveCopyDialog.sources.length > 0
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            UiComboBox {
                 id: qveSourceCombo
                 objectName: "qveCopySource"
+                Accessible.name: "Carregador de origem"
+                visible: qveCopyDialog.sources.length > 0
+                Layout.minimumWidth: 0
                 implicitHeight: 48
                 Layout.fillWidth: true
                 model: qveCopyDialog.sources
                 textRole: "label"
+                delegate: Base.ItemDelegate {
+                    required property int index
+                    required property var modelData
+                    width: qveSourceCombo.width - 4
+                    implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 16)
+                    padding: 8
+                    highlighted: qveSourceCombo.highlightedIndex === index
+                    text: modelData.label
+                    contentItem: UiLabel {
+                        text: parent.text
+                        color: parent.highlighted ? "white" : win.ink
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+                    background: Rectangle {
+                        color: parent.highlighted ? win.brandPrimary : "white"
+                    }
+                }
+                rightPadding: 54
+                background: Rectangle {
+                    radius: 8
+                    color: win.brandTint
+                    border.color: win.brandPrimary
+                    border.width: 2
+                }
+                indicator: Rectangle {
+                    width: 44
+                    height: qveSourceCombo.height
+                    x: qveSourceCombo.width - width
+                    color: win.brandPrimary
+                    radius: 8
+                    UiIcon { anchors.centerIn: parent; width: 24; height: 24; kind: "down"; ink: "white" }
+                }
             }
             UiLabel {
                 text: "Não há reports de outros carregadores disponíveis neste contrato."
                 visible: !qveCopyDialog.sources.length
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                UiButton {
+                    text: "Cancelar"
+                    objectName: "cancelGroupCopy"
+                    destructive: true
+                    font.bold: true
+                    Layout.fillWidth: true
+                    onClicked: qveCopyDialog.reject()
+                }
+                UiButton {
+                    text: "Copiar"
+                    objectName: "confirmGroupCopy"
+                    primary: true
+                    font.bold: true
+                    enabled: qveSourceCombo.currentIndex >= 0
+                    Layout.fillWidth: true
+                    onClicked: qveCopyDialog.accept()
+                }
             }
         }
     }
@@ -2716,6 +3033,16 @@ ApplicationWindow {
                 }
             }
             SheetAction {
+                objectName: "reportHistoryAction"
+                text: "Histórico de revisões…"
+                visible: !!lem.desktopCorrections && lem.user.role === "admin" && win.reportData.status === "closed" && !win.correctingReport
+                enabled: !win.reportNetworkActivity && lem.authenticated && !win.reportData.dirty && win.reportData.revision > 0
+                onClicked: {
+                    reportMenu.close();
+                    lem.loadReportRevisions();
+                }
+            }
+            SheetAction {
                 objectName: "correctClosedReportAction"
                 text: "Corrigir report fechado…"
                 visible: !!lem.desktopCorrections && lem.user.role === "admin" && win.reportData.status === "closed" && !win.correctingReport
@@ -2796,7 +3123,8 @@ ApplicationWindow {
                             required property var modelData
                             required property int index
                             Layout.fillWidth: true
-                            text: modelData.id + " • " + win.sectionAnswered(modelData) + "/" + modelData.items.length + " • " + win.groupMissing(modelData) + " por validar"
+                            text: modelData.id === "ANT" ? "ANT • Registos anteriores (" + modelData.items.length + ")"
+                                 : modelData.id + " • " + win.sectionAnswered(modelData) + "/" + modelData.items.length + " • " + win.groupMissing(modelData) + " por validar"
                             Accessible.name: modelData.title + ", " + win.groupMissing(modelData) + " itens por validar"
                             checked: win.selectedSection === index
                             onClicked: {
@@ -2814,9 +3142,240 @@ ApplicationWindow {
             }
         }
     }
+    Connections {
+        target: lem
+        ignoreUnknownSignals: true
+        function onRevisionsLoaded(reportId, revisions) {
+            if (win.page !== "report" || win.reportData.id !== reportId || lem.user.role !== "admin") return;
+            historyDialog.reportId = reportId;
+            historyDialog.baseRevision = win.reportData.revision;
+            historyDialog.revisions = revisions;
+            historyDialog.open();
+        }
+    }
+    Dialog {
+        id: historyDialog
+        objectName: "historyDialog"
+        property string reportId: ""
+        property var revisions: []
+        property int baseRevision: 0
+        readonly property bool canRestore: permitted && win.reportData.status === "closed"
+                                             && !win.reportData.dirty && !win.reportData._conflict
+                                             && !win.reportNetworkActivity && baseRevision === win.reportData.revision
+                                             && revisions.length > 1 && revisions[0].revision <= baseRevision
+        title: "Histórico de revisões"
+        padding: 16
+        modal: true
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(win.width - 24, 636)
+        height: Math.min(win.height - 32, 540)
+        palette: lightPalette
+        background: Rectangle { color: "white"; radius: 12; border.color: win.outline }
+        readonly property bool permitted: !!lem.desktopCorrections && lem.authenticated && lem.user.role === "admin"
+                                          && win.page === "report" && win.reportData.id === reportId
+        onPermittedChanged: if (!permitted && visible) close()
+        onOpened: historyList.positionViewAtBeginning()
+        onClosed: {
+            restoreDialog.close();
+            revisionComparison.close();
+            revisions = [];
+        }
+        function confirmRestore(number) {
+            if (!canRestore || number < 1 || number >= revisions[0].number) return;
+            restoreDialog.number = number;
+            restoreDialog.nextNumber = revisions[0].number + 1;
+            restoreDialog.errorText = "";
+            restoreDialog.open();
+        }
+        function save(number, kind) {
+            if (!permitted) return;
+            revisionFile.reportId = reportId;
+            revisionFile.number = number;
+            revisionFile.kind = kind;
+            const extension = kind === "pdf" ? ".pdf" : ".zip";
+            const path = String(lem.defaultExport(kind));
+            revisionFile.selectedFile = path.slice(0, -extension.length) + "_rev" + number + extension;
+            revisionFile.open();
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            UiLabel {
+                text: historyDialog.revisions.length && historyDialog.revisions[0].revision > historyDialog.baseRevision
+                      ? "O report mudou. Atualize-o antes de restaurar uma revisão."
+                      : "Cada revisão inclui as respostas e evidências guardadas nessa data."
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                id: historyList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                model: historyDialog.revisions
+                clip: true
+                spacing: 12
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ColumnLayout {
+                    required property var modelData
+                    required property int index
+                    id: historyRow
+                    width: historyList.width - 16
+                    spacing: 4
+                    UiLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font.bold: true
+                        text: "Revisão " + historyRow.modelData.number + (historyRow.index ? "" : " · Atual")
+                              + " · " + (historyRow.modelData.kind === "times" ? "Alteração de datas"
+                                         : historyRow.modelData.kind === "restore" ? "Restauro da revisão " + historyRow.modelData.restored_from
+                                         : historyRow.modelData.kind === "correction" ? "Correção"
+                                         : historyRow.modelData.kind === "baseline" ? "Registo anterior" : "Fecho")
+                    }
+                    UiLabel {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: Qt.formatDateTime(new Date(historyRow.modelData.created), "dd/MM/yyyy HH:mm:ss")
+                              + " · Checklist v" + historyRow.modelData.form_version
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        UiButton {
+                            objectName: "revisionPdf_" + historyRow.modelData.number
+                            Layout.fillWidth: true
+                            enabled: !lem.busy
+                            text: "Guardar PDF"
+                            onClicked: historyDialog.save(historyRow.modelData.number, "pdf")
+                        }
+                        UiButton {
+                            objectName: "revisionZip_" + historyRow.modelData.number
+                            Layout.fillWidth: true
+                            enabled: !lem.busy
+                            text: "Guardar ZIP"
+                            onClicked: historyDialog.save(historyRow.modelData.number, "bundle")
+                        }
+                        UiButton {
+                            objectName: "compareRevision_" + historyRow.modelData.number
+                            Layout.fillWidth: true
+                            visible: historyRow.index > 0
+                            enabled: historyDialog.permitted && !win.reportNetworkActivity
+                            text: "Comparar…"
+                            Accessible.name: "Comparar revisão " + historyRow.modelData.number
+                            onClicked: revisionComparison.showPair(historyRow.index, 0)
+                        }
+                        UiButton {
+                            objectName: "restoreRevision_" + historyRow.modelData.number
+                            Layout.fillWidth: true
+                            visible: historyRow.index > 0
+                            enabled: historyDialog.canRestore
+                            text: "Restaurar…"
+                            Accessible.name: "Restaurar revisão " + historyRow.modelData.number
+                            onClicked: historyDialog.confirmRestore(historyRow.modelData.number)
+                        }
+                    }
+                }
+            }
+            UiButton {
+                text: "Fechar"
+                Layout.fillWidth: true
+                onClicked: historyDialog.close()
+            }
+        }
+    }
+    RevisionComparison {
+        id: revisionComparison
+        client: lem
+        history: historyDialog
+        palette: lightPalette
+        parent: Overlay.overlay
+    }
+    Dialog {
+        id: restoreDialog
+        objectName: "restoreDialog"
+        property int number: 0
+        property int nextNumber: 0
+        property string errorText: ""
+        title: "Restaurar revisão " + number + "?"
+        padding: 16
+        modal: true
+        closePolicy: lem.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, win.width - 32)
+        palette: lightPalette
+        background: Rectangle { color: "white"; radius: 12; border.color: win.outline }
+        Connections {
+            target: lem
+            ignoreUnknownSignals: true
+            function onAdminReportResult(error) {
+                if (!restoreDialog.visible) return;
+                if (error) {
+                    restoreDialog.errorText = error;
+                    return;
+                }
+                restoreDialog.close();
+                historyDialog.close();
+                win.resetReportSection();
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 14
+            UiLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "A revisão " + restoreDialog.nextNumber + " ficará ativa com a checklist, respostas, datas e evidências da revisão "
+                      + restoreDialog.number + ". Todas as revisões anteriores continuarão disponíveis."
+            }
+            UiLabel {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "O proprietário e os dados atuais do PCVE no catálogo mantêm-se."
+                color: win.mutedInk
+            }
+            UiLabel {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: restoreDialog.errorText
+                wrapMode: Text.Wrap
+                color: win.danger
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                UiButton {
+                    objectName: "cancelRestore"
+                    text: "Cancelar"
+                    enabled: !lem.busy
+                    onClicked: restoreDialog.close()
+                }
+                UiButton {
+                    objectName: "confirmRestore"
+                    Layout.fillWidth: true
+                    primary: true
+                    text: "Criar revisão " + restoreDialog.nextNumber
+                    enabled: historyDialog.canRestore && restoreDialog.number > 0
+                    onClicked: lem.restoreReportRevision(historyDialog.reportId, historyDialog.baseRevision, restoreDialog.number)
+                }
+            }
+        }
+    }
+    FileDialog {
+        id: revisionFile
+        property string reportId
+        property int number
+        property string kind
+        title: "Guardar revisão"
+        fileMode: FileDialog.SaveFile
+        nameFilters: kind === "pdf" ? ["PDF (*.pdf)"] : ["Report e evidências (*.zip)"]
+        onAccepted: {
+            historyDialog.close();
+            lem.exportRevision(reportId, number, kind, selectedFile);
+        }
+    }
     Dialog {
         id: reviewDialog
         objectName: "reviewDialog"
+        // In short landscape windows the hint and disabled action can leave
+        // no space to read the pending codes or open their question cards.
+        readonly property bool compactReview: win.shortReport && win.pendingItems().length > 0
         title: win.editing ? "Rever antes de concluir" : "Resumo do report"
         modal: true
         parent: Overlay.overlay
@@ -2830,7 +3389,7 @@ ApplicationWindow {
             border.color: win.outline
         }
         contentItem: ColumnLayout {
-            spacing: 12
+            spacing: reviewDialog.compactReview ? 4 : 12
             UiLabel {
                 objectName: "reviewSummary"
                 text: win.totalAnswered() + " / " + win.totalItems() + " respostas • " + win.pendingItems().length + " itens por validar"
@@ -2839,13 +3398,14 @@ ApplicationWindow {
                 font.bold: true
             }
             UiLabel {
-                visible: win.editing
+                visible: win.editing && !reviewDialog.compactReview
                 text: win.pendingItems().length ? "Toque num item para preencher o que falta." : "Respostas, observações NOK e fotografias obrigatórias verificadas. Pode concluir o report."
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
             ScrollView {
                 id: reviewListScroll
+                objectName: "reviewListScroll"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 contentWidth: availableWidth
@@ -2870,7 +3430,7 @@ ApplicationWindow {
                                 anchors.top: parent.top
                                 anchors.margins: 10
                                 UiLabel {
-                                    text: parent.parent.modelData.id + " • " + parent.parent.modelData.issues
+                                    text: parent.parent.modelData.code + " • " + parent.parent.modelData.issues
                                     wrapMode: Text.Wrap
                                     Layout.fillWidth: true
                                     font.bold: true
@@ -2896,7 +3456,7 @@ ApplicationWindow {
                 objectName: "finishReportButton"
                 text: win.correctingReport ? "Guardar correção e substituir original…" : "Concluir report"
                 primary: true
-                visible: win.editing
+                visible: win.editing && !reviewDialog.compactReview
                 enabled: !lem.busy && !lem.copyingGroup && !lem.attachingFiles && win.pendingItems().length === 0
                 Layout.fillWidth: true
                 onClicked: {
@@ -2924,7 +3484,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             UiLabel {
                 Layout.fillWidth: true
-                text: "Será criada uma cópia para editar respostas, observações, evidências e datas. O original continua disponível até guardar a correção completa. A correção conserva o proprietário original."
+                text: "Será criada uma cópia com a checklist atual para editar respostas, observações, evidências e datas. Reveja os itens e os requisitos antes de guardar. A versão anterior fica no histórico. As perguntas retiradas ficam em Registos anteriores, apenas para consulta. A correção conserva o proprietário original."
                 wrapMode: Text.Wrap
             }
         }
@@ -3361,6 +3921,8 @@ ApplicationWindow {
                 UiButton {
                     Layout.fillWidth: true
                     objectName: "cancelContractNotes"
+                    destructive: true
+                    font.bold: true
                     text: "Cancelar"
                     enabled: !contractNotesDialog.saving
                     onClicked: {
@@ -3415,6 +3977,8 @@ ApplicationWindow {
             UiButton {
                 Layout.fillWidth: true
                 visible: !contractNotesDialog.editing
+                destructive: true
+                font.bold: true
                 text: contractNotesDialog.reportId ? "Voltar ao report" : "Fechar"
                 onClicked: contractNotesDialog.dismiss()
             }
@@ -3758,7 +4322,7 @@ ApplicationWindow {
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        width: Math.min(win.width - 24, 560)
+        width: Math.min(win.width - 24, 636)
         height: Math.min(win.height - 32, 540)
         function begin(cid, name, isCorrective) {
             contractId = cid; contractName = name; corrective = isCorrective;
@@ -4553,7 +5117,9 @@ ApplicationWindow {
                 Layout.fillWidth: true
             }
             UiLabel {
-                text: "O report e todas as fotografias associadas serão apagados definitivamente. Esta ação não pode ser desfeita. Os originais na galeria mantêm-se."
+                text: deleteReportDialog.closedReport
+                      ? "O report, todas as revisões e as evidências serão apagados definitivamente. Esta ação não pode ser desfeita. Os originais na galeria mantêm-se."
+                      : "O rascunho e as respetivas evidências serão apagados definitivamente. Os originais na galeria mantêm-se."
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
@@ -4686,7 +5252,7 @@ ApplicationWindow {
                     width: serverVersionScroll.availableWidth
                     spacing: 12
                     Repeater {
-                        model: lem.sections
+                        model: (serverVersionDialog.remote.template || {}).sections || lem.sections
                         ColumnLayout {
                             required property var modelData
                             Layout.fillWidth: true
@@ -4703,7 +5269,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     property var answer: ((serverVersionDialog.remote.payload || {}).answers || {})[modelData.id] || {}
-                                    text: modelData.id + " · " + modelData.label + "\n" + (modelData.instantaneous_default && Measurements.instantaneous(answer.value) ? "Instantâneo" : answer.value || "Por preencher") + (answer.notes ? "\nObs.: " + answer.notes : "")
+                                    text: (modelData.display_code || modelData.id) + " · " + modelData.label + "\n" + (modelData.instantaneous_default && Measurements.instantaneous(answer.value) ? "Instantâneo" : answer.value || "Por preencher") + (answer.notes ? "\nObs.: " + answer.notes : "")
                                 }
                             }
                         }
@@ -4742,7 +5308,7 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 12
             UiLabel {
-                text: "Remover a fotografia do item " + removePhotoDialog.checkpoint + "? O original na galeria é conservado. Se já foi enviada, a remoção será aplicada no servidor na próxima sincronização."
+                text: "Remover a fotografia do item " + win.questionCode(removePhotoDialog.checkpoint) + "? O original na galeria é conservado. Se já foi enviada, a remoção será aplicada no servidor na próxima sincronização."
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
@@ -5596,7 +6162,7 @@ ApplicationWindow {
         id: attachmentSheet
         objectName: "attachmentSheet"
         heading: "Outros anexos"
-        contextLabel: win.photoItem
+        contextLabel: win.questionCode(win.photoItem)
         property string reportId: ""
         readonly property bool canAttach: win.page === "report" && win.editing && !lem.busy &&
                                           !!reportId && reportId === win.sectionReportId
@@ -6781,7 +7347,8 @@ ApplicationWindow {
                                         }
                                         Text {
                                             width: parent.width
-                                            text: win.sectionAnswered(sectionTab.modelData) + "/" + sectionTab.modelData.items.length
+                                            text: sectionTab.modelData.id === "ANT" ? "Histórico"
+                                                : win.sectionAnswered(sectionTab.modelData) + "/" + sectionTab.modelData.items.length
                                             font.pixelSize: 14
                                             horizontalAlignment: Text.AlignHCenter
                                             color: sectionTab.checked ? "#ffffff" : win.mutedInk
@@ -6863,10 +7430,9 @@ ApplicationWindow {
                 // Keep enough scroll range to reveal even the last answer in a group.
                 property Item focusedEditor: null
                 readonly property real keyboardOverlap: {
-                    const keyboard = Qt.inputMethod.keyboardRectangle
-                    if (!win.androidCamera || !Qt.inputMethod.visible || keyboard.height <= 0)
+                    if (!win.androidCamera || !Qt.inputMethod.visible)
                         return 0
-                    const top = mapFromItem(null, 0, keyboard.y).y
+                    const top = mapFromItem(null, 0, win.keyboardTop).y
                     return Math.max(0, Math.min(height, height - top))
                 }
                 // Some Android keyboards initially pan the window and report an empty
@@ -7051,28 +7617,36 @@ ApplicationWindow {
                                     }
                                     UiButton {
                                         objectName: "copyQveGroup"
+                                        primary: true
+                                        font.bold: true
+                                        wrapText: true
+                                        implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 20)
                                         text: "Copiar QVE de outro carregador…"
-                                        visible: win.editing && sectionCard.modelData.id === "QVE"
+                                        visible: win.editing && sectionCard.modelData.items.some(item => item.copy_group === "QVE")
                                         enabled: !lem.busy && !lem.syncing && !lem.attachingFiles
                                         Layout.fillWidth: true
                                         onClicked: { qveCopyDialog.scope = "QVE"; qveCopyDialog.open(); }
                                     }
                                     UiLabel {
-                                        visible: sectionCard.modelData.id === "QVE" && !!((lem.current.payload || {}).qve_copy)
+                                        visible: sectionCard.modelData.items.some(item => item.copy_group === "QVE") && !!((lem.current.payload || {}).qve_copy)
                                         text: "Origem QVE: " + (((lem.current.payload || {}).qve_copy || {}).source_station_id || "") + " · " + (((lem.current.payload || {}).qve_copy || {}).copied_at || "")
                                         Layout.fillWidth: true
                                         wrapMode: Text.Wrap
                                     }
                                     UiButton {
                                         objectName: "copyMeasurementsGroup"
+                                        primary: true
+                                        font.bold: true
+                                        wrapText: true
+                                        implicitHeight: Math.max(win.touchHeight, contentItem.implicitHeight + 20)
                                         text: "Copiar Medições de outro carregador…"
-                                        visible: win.editing && sectionCard.modelData.id === "MAN"
+                                        visible: win.editing && sectionCard.modelData.items.some(item => item.copy_group === "MAN")
                                         enabled: !lem.busy && !lem.syncing && !lem.attachingFiles
                                         Layout.fillWidth: true
                                         onClicked: { qveCopyDialog.scope = "MAN"; qveCopyDialog.open(); }
                                     }
                                     UiLabel {
-                                        visible: !!lem.copyingGroup && sectionCard.modelData.id === lem.copyingGroup
+                                        visible: !!lem.copyingGroup && sectionCard.modelData.items.some(item => item.copy_group === lem.copyingGroup)
                                         text: "A copiar respostas e evidências… Pode continuar a editar os restantes campos."
                                         Layout.fillWidth: true
                                         wrapMode: Text.Wrap
@@ -7085,7 +7659,10 @@ ApplicationWindow {
                                             required property var modelData
                                             property bool noteExpanded: false
                                             property bool notesRequired: !modelData.notes_disabled && (win.answerFor(modelData.id).assessment === "NOK" || answerValue === "NOK" || (!!modelData.na_notes_required && testNA))
-                                            enabled: !(lem.copyingGroup === "QVE" && modelData.id.indexOf("QVE.") === 0) && !(lem.copyingGroup === "MAN" && /^MAN\.(0[4-9]|10)$/.test(modelData.id))
+                                            readonly property string displayCode: modelData.display_code || modelData.id
+                                            readonly property bool historical: sectionCard.modelData.id === "ANT"
+                                            readonly property bool editable: win.editing && !historical
+                                            enabled: !lem.copyingGroup || modelData.copy_group !== lem.copyingGroup
                                             property string answerValue: win.answerFor(modelData.id).value || ""
                                             readonly property bool instant: !!modelData.instantaneous_default && Measurements.instantaneous(answerValue)
                                             readonly property bool selective: !!modelData.trip_modes && answerValue === "Seletivo"
@@ -7096,14 +7673,16 @@ ApplicationWindow {
                                                     || (formVersion >= 10 && win.answerFor("MAN.12").value === "Seletivo"))
                                             readonly property string measurementId: Number((lem.current.template || {}).version || 7) < 7 && Measurements.milliamp(modelData.id) ? Measurements.canonical(modelData.id) : modelData.measurement_key || modelData.id
                                             readonly property bool testNA: Measurements.notApplicable(answerValue) && !(modelData.assessment_required && win.answerFor(modelData.id).assessment)
-                                            property bool needsPhoto: modelData.photo_required && (modelData.photo_always || !testNA) && win.photographsFor(modelData.id).length === 0
+                                            readonly property bool needsPhoto: !historical && !!modelData.photo_required
+                                                && (modelData.photo_always || !testNA)
+                                                && win.photographsFor(modelData.id).length === 0
                                             objectName: "checkpoint_" + modelData.id
                                             Layout.fillWidth: true
                                             implicitHeight: itemContent.implicitHeight + 24
-                                            color: "white"
+                                            color: win.focusedCheckpoint === modelData.id ? win.brandTint : "white"
                                             radius: 12
-                                            border.color: win.focusedCheckpoint === modelData.id ? win.brandPrimary : win.cardOutline
-                                            border.width: win.focusedCheckpoint === modelData.id ? 2 : 1
+                                            border.color: win.focusedCheckpoint === modelData.id ? win.brandPrimary : "#76949e"
+                                            border.width: win.focusedCheckpoint === modelData.id ? 3 : 2
                                             ColumnLayout {
                                                 id: itemContent
                                                 anchors.left: parent.left
@@ -7112,8 +7691,14 @@ ApplicationWindow {
                                                 anchors.margins: 12
                                                 spacing: 8
                                                 UiLabel {
-                                                    text: itemCard.modelData.id
-                                                    color: win.mutedInk
+                                                    text: itemCard.historical
+                                                        ? [itemCard.displayCode, itemCard.modelData.original_code, itemCard.modelData.original_section,
+                                                           itemCard.modelData.archive_version ? "Checklist v" + itemCard.modelData.archive_version : "",
+                                                           "Só de leitura"].filter(Boolean).join(" · ")
+                                                        : itemCard.displayCode
+                                                    wrapMode: Text.Wrap
+                                                    color: win.brandPrimary
+                                                    font.bold: true
                                                     font.pixelSize: 14
                                                     Layout.fillWidth: true
                                                 }
@@ -7141,7 +7726,7 @@ ApplicationWindow {
                                                     color: win.danger
                                                 }
                                                 RowLayout {
-                                                    visible: win.editing && (itemCard.modelData.kind === "status" || !!itemCard.modelData.allow_status)
+                                                    visible: itemCard.editable && (itemCard.modelData.kind === "status" || !!itemCard.modelData.allow_status)
                                                     Layout.fillWidth: true
                                                     spacing: 4
                                                     Repeater {
@@ -7159,7 +7744,7 @@ ApplicationWindow {
                                                             font.bold: checked
                                                             enabled: !lem.busy && (!itemCard.fixedTripTest || checked || modelData === "NA"
                                                                      || (modelData === "NOK" && !win.answerFor(itemCard.modelData.id).auto_assessment))
-                                                            Accessible.name: itemCard.modelData.id + ", " + text
+                                                            Accessible.name: itemCard.displayCode + ", " + text
                                                             onClicked: {
                                                                 if (itemCard.modelData.reading_required && modelData !== "NA")
                                                                     lem.setAssessment(itemCard.modelData.id, modelData);
@@ -7171,7 +7756,7 @@ ApplicationWindow {
                                                         objectName: "clearAnswer_" + itemCard.modelData.id
                                                         symbol: "erase"
                                                         text: "Limpar resposta"
-                                                        Accessible.name: text + " do item " + itemCard.modelData.id
+                                                        Accessible.name: text + " do item " + itemCard.displayCode
                                                         Layout.preferredWidth: win.touchHeight
                                                         Layout.minimumWidth: win.touchHeight
                                                         enabled: !lem.busy && !!itemCard.answerValue
@@ -7181,7 +7766,7 @@ ApplicationWindow {
                                                 }
 
                                                 RowLayout {
-                                                    visible: win.editing && !!itemCard.modelData.trip_modes
+                                                    visible: itemCard.editable && !!itemCard.modelData.trip_modes
                                                     Layout.fillWidth: true
                                                     Repeater {
                                                         model: ["Instantâneo", "Seletivo"]
@@ -7190,14 +7775,14 @@ ApplicationWindow {
                                                             readonly property bool instantMode: modelData === "Instantâneo"
                                                             objectName: instantMode ? "tripMode_I" : "tripMode_S"
                                                             text: (instantMode ? "I · " : "S · ") + modelData
-                                                            Accessible.name: "MAN.12, " + modelData
+                                                            Accessible.name: itemCard.displayCode + ", " + modelData
                                                             Layout.fillWidth: true
                                                             Layout.minimumWidth: 0
                                                             checked: instantMode ? itemCard.instant : itemCard.selective
                                                             enabled: !lem.busy
                                                             onClicked: {
                                                                 valueField.focus = false;
-                                                                lem.answer("MAN.12", instantMode ? "0 ms" : "Seletivo", notes.text);
+                                                                lem.answer(itemCard.modelData.id, instantMode ? "0 ms" : "Seletivo", notes.text);
                                                             }
                                                         }
                                                     }
@@ -7205,11 +7790,18 @@ ApplicationWindow {
                                                 UiTextField {
                                                     id: valueField
                                                     objectName: "value_" + itemCard.modelData.id
+                                                    MouseArea {
+                                                        objectName: "openReading_" + itemCard.modelData.id
+                                                        anchors.fill: parent
+                                                        enabled: Measurements.photoEntry(itemCard.modelData.id)
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: measurementDialog.edit(itemCard)
+                                                    }
                                                     onActiveFocusChanged: if (activeFocus && win.androidCamera) {
                                                         reportScroll.focusedEditor = valueField;
                                                         Qt.callLater(reportScroll.showEditor);
                                                     }
-                                                    visible: win.editing && itemCard.modelData.kind === "text"
+                                                    visible: itemCard.editable && itemCard.modelData.kind === "text"
                                                     Layout.fillWidth: true
                                                     // NA is a selected state, never partially editable text.
                                                     placeholderText: itemCard.selective ? "Seletivo" : itemCard.instant ? "Instantâneo" : Measurements.integerReading(itemCard.measurementId) ? "Valor em " + Measurements.unit(itemCard.measurementId) + " (até 6 algarismos)" : itemCard.modelData.id === "FIN.02" ? "Nome" : /^MAN\.(14|15|16|17)$/.test(itemCard.measurementId) ? "Valor medido (ou NA)" : itemCard.modelData.reading_required ? (Measurements.unit(itemCard.measurementId) === "Ω" ? "Valor medido em Ω (ou NA)" : itemCard.modelData.id === "MAN.12" ? "Intensidade de disparo medida (ou NA)" : "Valor medido em MΩ (ou NA)") : itemCard.modelData.allow_status && (itemCard.answerValue === "OK" || (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK")) ? itemCard.answerValue + " selecionado" : Measurements.notApplicable(itemCard.answerValue) && Measurements.digits(itemCard.measurementId) ? "NA" : Measurements.digits(itemCard.measurementId) ? (Measurements.unit(itemCard.measurementId) === "V" ? "Ex.: 238,3" : "Ex.: 4564,4") : "Valor / resultado (ou NA)"
@@ -7240,7 +7832,7 @@ ApplicationWindow {
                                                     }
                                                 }
                                                 UiButton {
-                                                    visible: win.editing && !!itemCard.modelData.assessment_required && !!win.answerFor(itemCard.modelData.id).assessment
+                                                    visible: itemCard.editable && !!itemCard.modelData.assessment_required && !!win.answerFor(itemCard.modelData.id).assessment
                                                     text: "Leitura indisponível (NA)"
                                                     checked: Measurements.notApplicable(itemCard.answerValue)
                                                     onClicked: lem.answer(itemCard.modelData.id, "Não Aplicável", notes.text, true)
@@ -7256,7 +7848,9 @@ ApplicationWindow {
                                                 }
                                                 UiButton {
                                                     objectName: "sign_" + itemCard.modelData.id
-                                                    visible: win.editing && !!itemCard.modelData.supports_signature
+                                                    primary: true
+                                                    font.bold: true
+                                                    visible: itemCard.editable && !!itemCard.modelData.supports_signature
                                                     text: (((lem.current.payload || {}).signatures || {})[itemCard.modelData.id]) ? "Assinar novamente" : "Assinar"
                                                     enabled: !lem.busy && itemCard.answerValue.trim().length > 0
                                                     Layout.fillWidth: true
@@ -7269,7 +7863,7 @@ ApplicationWindow {
                                                 }
                                                 UiButton {
                                                     objectName: "importSignature_" + itemCard.modelData.id
-                                                    visible: win.editing && !win.androidCamera && !!itemCard.modelData.supports_signature
+                                                    visible: itemCard.editable && !win.androidCamera && !!itemCard.modelData.supports_signature
                                                     text: "Anexar fotografia da assinatura"
                                                     Layout.fillWidth: true
                                                     enabled: !lem.busy && itemCard.answerValue.trim().length > 0
@@ -7289,7 +7883,7 @@ ApplicationWindow {
                                                     wrapMode: Text.Wrap
                                                 }
                                                 RowLayout {
-                                                    visible: win.editing && Measurements.digits(itemCard.measurementId) > 0 && !itemCard.modelData.allow_status
+                                                    visible: itemCard.editable && Measurements.digits(itemCard.measurementId) > 0 && !itemCard.modelData.allow_status
                                                     Layout.fillWidth: true
                                                     UiButton {
                                                         objectName: "notApplicable_" + itemCard.modelData.id
@@ -7303,7 +7897,7 @@ ApplicationWindow {
                                                         objectName: "clearMeasurement_" + itemCard.modelData.id
                                                         symbol: "erase"
                                                         text: "Limpar resposta"
-                                                        Accessible.name: text + " do item " + itemCard.modelData.id
+                                                        Accessible.name: text + " do item " + itemCard.displayCode
                                                         Layout.preferredWidth: win.touchHeight
                                                         enabled: !lem.busy && !!itemCard.answerValue
                                                         opacity: enabled ? 1 : .45
@@ -7323,15 +7917,20 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                 }
                                                 UiLabel {
-                                                    visible: !win.editing
-                                                    text: "Resposta: " + (itemCard.instant ? "Instantâneo" : Measurements.format(itemCard.measurementId, itemCard.answerValue) || itemCard.answerValue || (itemCard.modelData.optional ? "Opcional" : "Por preencher")) + (win.answerFor(itemCard.modelData.id).assessment ? " · " + win.answerFor(itemCard.modelData.id).assessment : "")
+                                                    visible: !itemCard.editable
+                                                    objectName: "savedAnswer_" + itemCard.modelData.id
+                                                    text: itemCard.historical
+                                                        ? "Resposta: " + (itemCard.instant ? "Instantâneo" : itemCard.answerValue || "Sem resposta")
+                                                          + (!itemCard.instant && itemCard.modelData.measurement_unit ? " · " + itemCard.modelData.measurement_unit : "")
+                                                          + (win.answerFor(itemCard.modelData.id).assessment ? " · " + win.answerFor(itemCard.modelData.id).assessment : "")
+                                                        : "Resposta: " + (itemCard.instant ? "Instantâneo" : Measurements.format(itemCard.measurementId, itemCard.answerValue) || itemCard.answerValue || (itemCard.modelData.optional ? "Opcional" : "Por preencher")) + (win.answerFor(itemCard.modelData.id).assessment ? " · " + win.answerFor(itemCard.modelData.id).assessment : "")
                                                     font.bold: true
                                                     color: (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK") ? win.danger : itemCard.answerValue === "OK" ? win.success : win.mutedInk
                                                     wrapMode: Text.Wrap
                                                     Layout.fillWidth: true
                                                 }
                                                 UiLabel {
-                                                    visible: win.editing && itemCard.notesRequired
+                                                    visible: itemCard.editable && itemCard.notesRequired
                                                     text: (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK") ? "Observação obrigatória" : "Observação obrigatória em N/A"
                                                     color: win.danger
                                                     Layout.fillWidth: true
@@ -7342,11 +7941,23 @@ ApplicationWindow {
                                                     Layout.fillWidth: true
                                                     placeholderText: (itemCard.answerValue === "NOK" || win.answerFor(itemCard.modelData.id).assessment === "NOK") ? "Descreva a não conformidade" : itemCard.notesRequired ? "Indique o motivo de N/A" : "Observações"
                                                     wrapMode: TextEdit.Wrap
-                                                    visible: win.editing && !itemCard.modelData.notes_disabled && (itemCard.modelData.kind === "notes" || itemCard.modelData.notes_visible || itemCard.noteExpanded || itemCard.notesRequired || text.length > 0)
-                                                    text: win.notesForDisplay(itemCard.modelData.id)
+                                                    visible: itemCard.editable && !itemCard.modelData.notes_disabled && (itemCard.modelData.kind === "notes" || itemCard.modelData.notes_visible || itemCard.noteExpanded || itemCard.notesRequired || text.length > 0)
+                                                    text: itemCard.historical ? win.answerFor(itemCard.modelData.id).notes || ""
+                                                                              : win.notesForDisplay(itemCard.modelData.id)
                                                     enabled: !lem.busy
                                                     selectByMouse: true
-                                                    Accessible.name: itemCard.modelData.id + ", observações"
+                                                    Accessible.name: itemCard.displayCode + ", observações"
+                                                    // Let the Flickable steal a scroll before activating the
+                                                    // editor. A short tap must not dismiss a suggested note.
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        enabled: win.androidCamera && !notes.activeFocus
+                                                        pressAndHoldInterval: 500
+                                                        onPressAndHold: {
+                                                            notes.forceActiveFocus(Qt.MouseFocusReason);
+                                                            Qt.inputMethod.show();
+                                                        }
+                                                    }
                                                     onCursorRectangleChanged: if (activeFocus && win.androidCamera)
                                                         Qt.callLater(reportScroll.showEditor)
                                                     onTextChanged: if (activeFocus)
@@ -7369,15 +7980,25 @@ ApplicationWindow {
                                                     }
                                                 }
                                                 UiLabel {
-                                                    visible: !win.editing && !!win.answerFor(itemCard.modelData.id).notes
-                                                    text: win.notesForDisplay(itemCard.modelData.id)
+                                                    visible: win.androidCamera && notes.visible && !notes.activeFocus
+                                                    text: "Mantenha premido meio segundo para editar."
+                                                    font.pixelSize: 13
+                                                    color: win.mutedInk
+                                                    wrapMode: Text.Wrap
+                                                    Layout.fillWidth: true
+                                                }
+                                                UiLabel {
+                                                    objectName: "savedNotes_" + itemCard.modelData.id
+                                                    visible: !itemCard.editable && !!win.answerFor(itemCard.modelData.id).notes
+                                                    text: itemCard.historical ? win.answerFor(itemCard.modelData.id).notes || ""
+                                                                              : win.notesForDisplay(itemCard.modelData.id)
                                                     wrapMode: Text.Wrap
                                                     Layout.fillWidth: true
                                                 }
                                                 ColumnLayout {
                                                     Layout.fillWidth: true
                                                     spacing: 8
-                                                    visible: win.editing && !itemCard.modelData.media_disabled
+                                                    visible: itemCard.editable && !itemCard.modelData.media_disabled
                                                     UiLabel {
                                                         objectName: "photoRequirement_" + itemCard.modelData.id
                                                         text: itemCard.needsPhoto ? "Fotografia obrigatória em falta" : win.photosFor(itemCard.modelData.id).length ? win.photosFor(itemCard.modelData.id).length + " evidência(s) associada(s)" : itemCard.modelData.photo_required && !itemCard.modelData.photo_always && itemCard.testNA ? "Fotografia dispensada (N/A)" : "Fotografia opcional"
@@ -7400,8 +8021,8 @@ ApplicationWindow {
                                                             primary: true
                                                             symbol: win.androidCamera ? "camera" : "gallery"
                                                             text: win.androidCamera ? "Tirar fotografia" : "Adicionar fotografia"
-                                                            Accessible.name: text + " · " + itemCard.modelData.id
-                                                            enabled: win.editing && !lem.busy
+                                                            Accessible.name: text + " · " + itemCard.displayCode
+                                                            enabled: itemCard.editable && !lem.busy
                                                             onClicked: {
                                                                 if (win.androidCamera)
                                                                     lem.takePhoto(itemCard.modelData.id);
@@ -7416,8 +8037,8 @@ ApplicationWindow {
                                                             objectName: "otherAttachments_" + itemCard.modelData.id
                                                             Layout.fillWidth: true
                                                             text: "Outros anexos"
-                                                            Accessible.name: text + " · " + itemCard.modelData.id
-                                                            enabled: win.editing && !lem.busy
+                                                            Accessible.name: text + " · " + itemCard.displayCode
+                                                            enabled: itemCard.editable && !lem.busy
                                                             onClicked: {
                                                                 win.photoItem = itemCard.modelData.id;
                                                                 attachmentSheet.reportId = win.sectionReportId;
@@ -7432,7 +8053,7 @@ ApplicationWindow {
                                                             Layout.columnSpan: attachmentActions.columns === 2 ? 2 : 1
                                                             checked: notes.visible
                                                             text: checked ? "Remover observação" : "Adicionar observação"
-                                                            Accessible.name: text + " · " + itemCard.modelData.id
+                                                            Accessible.name: text + " · " + itemCard.displayCode
                                                             enabled: !lem.busy
                                                             onClicked: {
                                                                 if (notes.visible) {
@@ -7500,7 +8121,7 @@ ApplicationWindow {
                                                                     symbol: "zoom"
                                                                     text: "Ampliar fotografia"
                                                                     visible: !photoCard.isVideo && !!photoCard.modelData.path && photoThumb.status !== Image.Error
-                                                                    Accessible.name: text + " do item " + itemCard.modelData.id
+                                                                    Accessible.name: text + " do item " + itemCard.displayCode
                                                                     onClicked: {
                                                                         photoPreview.photoSource = photoCard.modelData.path || "";
                                                                         photoPreview.open();
@@ -7513,7 +8134,7 @@ ApplicationWindow {
                                                                     text: "Descarregar evidência"
                                                                     visible: photoCard.modelData.uploaded && (!photoCard.modelData.path || (!photoCard.isVideo && photoThumb.status === Image.Error))
                                                                     enabled: !lem.photoDownloading(photoCard.modelData.id)
-                                                                    Accessible.name: text + " do item " + itemCard.modelData.id
+                                                                    Accessible.name: text + " do item " + itemCard.displayCode
                                                                     onClicked: lem.fetchPhoto(photoCard.modelData.id)
                                                                 }
                                                                 UiIconButton {
@@ -7522,9 +8143,9 @@ ApplicationWindow {
                                                                     symbol: "trash"
                                                                     text: "Remover evidência"
                                                                     destructive: true
-                                                                    visible: win.editing
+                                                                    visible: itemCard.editable
                                                                     enabled: !lem.busy
-                                                                    Accessible.name: text + " do item " + itemCard.modelData.id
+                                                                    Accessible.name: text + " do item " + itemCard.displayCode
                                                                     onClicked: {
                                                                         removePhotoDialog.photoId = photoCard.modelData.id;
                                                                         removePhotoDialog.reportId = lem.current.id;
@@ -7537,8 +8158,8 @@ ApplicationWindow {
                                                                     objectName: "editPhoto_" + photoCard.modelData.id
                                                                     symbol: "photoEdit"
                                                                     text: "Editar fotografia"
-                                                                    Accessible.name: text + " do item " + itemCard.modelData.id
-                                                                    visible: win.editing && !photoCard.isVideo && !!photoCard.modelData.path
+                                                                    Accessible.name: text + " do item " + itemCard.displayCode
+                                                                    visible: itemCard.editable && !photoCard.isVideo && !!photoCard.modelData.path
                                                                     enabled: !lem.busy
                                                                     onClicked: {
                                                                         cropDialog.reportId = lem.current.id;

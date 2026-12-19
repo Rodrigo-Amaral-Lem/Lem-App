@@ -577,6 +577,19 @@ def run_tests():
             "indeterminate": False,
         }
         lem.operationChanged.emit()
+        # Exercise the actual delegates and review navigation with codes that
+        # differ from the stable keys used by answer, camera and focus actions.
+        equipment = next(section for section in values["sections"] if section["id"] == "EST")
+        for item in equipment["items"]:
+            if item["id"] == "EST.01":
+                item["display_code"] = "VIS.42"
+            elif item["id"] == "EST.04":
+                item["display_code"] = "EST.01"
+        lem.changed.emit()
+        QTest.qWait(80)
+        assert find_visual(w.contentItem(), "checkpoint_EST.01").property("displayCode") == "VIS.42"
+        assert js("questionCode('EST.04')") == "EST.01"
+        assert js("pendingItems().find(item => item.id === 'EST.04').code") == "EST.01"
         expected_items = sum(len(section["items"]) for section in values["sections"])
         assert js("totalItems()") == expected_items
         est_index = next(i for i, section in enumerate(values["sections"]) if section["id"] == "EST")
@@ -701,8 +714,8 @@ def run_tests():
                 )
             assert values["current"] == snapshot, "Navigation changed report data"
             assert (
-                len(boundary_calls) == previous_boundaries + i
-            ), "A group change should release one photo batch"
+                len(boundary_calls) == previous_boundaries
+            ), "Changing question groups must not release pending edits or photos"
         last = find_visual(w.contentItem(), "sectionTab_FIN")
         last.forceActiveFocus()
         QTest.keyClick(w, Qt.Key.Key_Left)
@@ -744,6 +757,7 @@ def run_tests():
         take = find_visual(w.contentItem(), "addPhoto_EST.01")
         trigger("otherAttachments_EST.01")
         assert js("attachmentSheet.opened") and js("photoItem") == "EST.01"
+        assert js("attachmentSheet.contextLabel") == "VIS.42"
         choose = find_visual(w.contentItem(), "chooseAttachmentPhoto")
         assert choose.isVisible() == mobile
         assert find_visual(w.contentItem(), "chooseAttachmentVideo").isVisible()
@@ -792,6 +806,13 @@ def run_tests():
             find_visual(w.contentItem(), "reviewCard_EST.04").width() > 250
         ), "Review content collapsed"
         assert not find_visual(w.contentItem(), "finishReportButton").property("enabled")
+        if mobile:
+            width, height = w.width(), w.height()
+            w.resize(640, 320)
+            QTest.qWait(120)
+            assert find_visual(w.contentItem(), "reviewListScroll").height() >= 100
+            w.resize(width, height)
+            QTest.qWait(120)
         trigger("reviewJump_EST.04")
         assert not js("reviewDialog.opened")
         assert w.property("selectedSection") == est_index
@@ -947,6 +968,36 @@ def run_tests():
         path = str(PREVIEW_DIR / ("tabs" + ("-mobile" if mobile else "") + ".png"))
         assert w.grabWindow().save(path)
         print("Preview:", path)
+        active_count, pending = js("totalItems()"), js("pendingItems().length")
+        values["sections"].append({
+            "id": "ANT", "title": "ANT - Registos anteriores",
+            "items": [{"id": "q_retired", "kind": "status", "label": "Âmbito / Field",
+                       "display_code": "ANT.001", "archive_version": 9, "original_code": "EST.01",
+                       "archived": True, "photo_required": True, "photo_always": True},
+                      {"id": "q_blank", "kind": "status", "label": "Sem resposta / Blank",
+                       "display_code": "ANT.002", "archive_version": 9, "original_code": "SEG.09",
+                       "archived": True},
+                      {"id": "q_time", "kind": "measurement", "label": "Tempo anterior / Delay",
+                       "display_code": "ANT.003", "archive_version": 10, "original_code": "MAN.12",
+                       "archived": True, "instantaneous_default": True, "measurement_unit": "ms"}],
+        })
+        values["current"]["payload"]["answers"]["q_retired"] = {"value": "NOK", "notes": "Inspeção João"}
+        lem.currentChanged.emit()
+        lem.changed.emit()
+        js("selectSection(lem.sections.length - 1)")
+        QTest.qWait(120)
+        assert js("editing") and js("totalItems()") == active_count and js("pendingItems().length") == pending
+        # A retired row never requests a photograph, even when the saved
+        # definition required one or omitted the optional photo flag entirely.
+        for key in ("q_retired", "q_blank"):
+            assert not find_visual(w.contentItem(), "checkpoint_" + key).property("needsPhoto")
+        for button in ("answer_q_retired_OK", "addPhoto_q_retired", "notes_q_retired"):
+            assert not find_visual(w.contentItem(), button).isVisible(), button
+        assert find_visual(w.contentItem(), "savedAnswer_q_retired").property("text") == "Resposta: NOK"
+        assert find_visual(w.contentItem(), "savedAnswer_q_blank").property("text") == "Resposta: Sem resposta"
+        assert find_visual(w.contentItem(), "savedAnswer_q_time").property("text") == "Resposta: Instantâneo"
+        assert find_visual(w.contentItem(), "savedNotes_q_retired").property("text") == "Inspeção João"
+        assert not errors, errors
         print(
             "PASS: photo removal/cancel/closed guards; one-tap answers; conditional NOK notes; evidence/NA validation; review navigation; guarded completion; all groups; retained answers/photos/scroll; camera routing; read-only view; visible loading; no QML warnings"
         )

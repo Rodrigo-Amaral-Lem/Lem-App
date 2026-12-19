@@ -12,6 +12,7 @@
 #include "SessionStore.h"
 #include "EvidenceMedia.h"
 #include <cmath>
+#include <filesystem>
 #include <utility>
 #include "Measurements.h"
 #include "ReportPdf.h"
@@ -219,13 +220,25 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
         if (sessionPending()) refresh();
     });
     if (QNetworkInformation::loadDefaultBackend()) {
-        connect(QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this,
-                [this](QNetworkInformation::Reachability r) {
-                    if (r == QNetworkInformation::Reachability::Online) {
-                        m_retryNotBefore = 0;
-                        if (sessionPending()) m_sessionRetry.start(0);
-                        scheduleSync(1500);
-                    }
+        auto info = QNetworkInformation::instance();
+        const auto reconnect = [this] {
+            // The old socket may fail after Android has announced the new route.
+            // Remember that ordering until this request finishes.
+            m_routeChangedDuringRequest = m_syncing;
+            if (m_waitingForRoute) m_retryNotBefore = 0;
+            if (sessionPending()) m_sessionRetry.start(0);
+            scheduleSync(1500);
+        };
+        connect(info, &QNetworkInformation::reachabilityChanged, this,
+                [reconnect](QNetworkInformation::Reachability r) {
+                    if (r == QNetworkInformation::Reachability::Online) reconnect();
+                });
+        connect(info, &QNetworkInformation::transportMediumChanged, this,
+                [this, reconnect](QNetworkInformation::TransportMedium medium) {
+                    // Wi-Fi to cellular can remain Online throughout the switch.
+                    if (medium != QNetworkInformation::TransportMedium::Unknown &&
+                        (m_syncing || m_waitingForRoute || sessionPending()))
+                        reconnect();
                 });
     }
     if (qGuiApp)
@@ -233,6 +246,7 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
                 [this](Qt::ApplicationState state) {
                     if (state == Qt::ApplicationActive) {
                         expireCachedOrders();
+                        retryStoredSession();
                         if (sessionPending()) m_sessionRetry.start(0);
                         scheduleSync(1500);
 #ifdef Q_OS_ANDROID
@@ -253,18 +267,10 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
             m_user = identity["user"].toObject();
     }
     if (!m_user.isEmpty()) {
-        const auto digest = identity["session_digest"].toString();
-        if (!digest.isEmpty()) {
-            const auto record = QJsonDocument::fromJson(SessionStore::load(m_root)).object();
-            const auto token = record["token"].toString();
-            if (!token.isEmpty() && record["auth_mode"].toString("legacy") == (entraAuth() ? "entra" : "legacy") &&
-                record["server"].toString() == m_server &&
-                record["user_id"] == m_user["id"] && sessionDigest(token) == digest) {
-                m_pendingSessionToken = token;
-                m_sessionPersisted = true;
-                m_sessionRetry.start(0);
-            }
-        }
+        // A locked store may be unreadable even though this profile still
+        // has a credential to invalidate on logout or server change.
+        m_sessionPersisted = !identity["session_digest"].toString().isEmpty();
+        retryStoredSession();
         loadUser();
         if (!m_localReadError)
             m_message = sessionPending() ? "A verificar a sessão guardada…"
@@ -340,6 +346,10 @@ void Lem::loadUser() {
     resetOrders();
     resetStationCatalogue();
     m_manualSyncRequested = false;
+    m_routeChangedDuringRequest = false;
+    m_waitingForRoute = false;
+    m_resumingUploads = false;
+    m_restoreSyncHolds.reset();
     m_localReadError = false;
     m_localSaveError = false;
     m_autoSync.stop();
@@ -830,6 +840,30 @@ bool Lem::saveLastUser(const QString &digest) const {
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
 }
 
+// Retry on foreground entry or an explicit Sync. The protected store can
+// become available after startup. Recheck the marker before authorizing
+// even the catalogue request, since the user may have signed out meanwhile.
+void Lem::retryStoredSession() {
+    if (!m_sessionPersisted || sessionPending() || !m_token.isEmpty() || m_busy)
+        return;
+    QFile file(m_root + "/last-user.json");
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const auto identity = QJsonDocument::fromJson(file.readAll()).object();
+    const auto digest = identity["session_digest"].toString();
+    const auto userId = m_user.value("id").toString();
+    if (digest.isEmpty() || userId.isEmpty() || identity["server"] != m_server ||
+        identity["user"].toObject()["id"] != userId)
+        return;
+    const auto record = QJsonDocument::fromJson(SessionStore::load(m_root)).object();
+    const auto token = record["token"].toString();
+    if (token.isEmpty() || record["auth_mode"].toString("legacy") != (entraAuth() ? "entra" : "legacy") ||
+        record["server"] != m_server || record["user_id"] != userId || sessionDigest(token) != digest)
+        return;
+    m_pendingSessionToken = token;
+    m_sessionRetry.start(0);
+}
+
 bool Lem::saveSession() {
     const auto record = json({{"auth_mode", entraAuth() ? "entra" : "legacy"}, {"server", m_server}, {"user_id", m_user.value("id")}, {"token", m_token}});
     const bool stored = SessionStore::save(m_root, record);
@@ -843,17 +877,23 @@ bool Lem::saveSession() {
 }
 
 void Lem::clearSession() {
+    const bool unread = !sessionPending() && m_token.isEmpty();
     m_interventionRefreshPending = false;
     ++m_stationReportRequest;
     m_stationReports = {};
     resetOrders();
     m_token.clear();
     m_pendingSessionToken.clear();
+    m_manualSyncRequested = false;
+    m_routeChangedDuringRequest = false;
+    m_waitingForRoute = false;
+    m_resumingUploads = false;
+    m_restoreSyncHolds.reset();
     m_sessionRetry.stop();
     m_autoSync.stop();
     // If the OS store cannot remove the credential, invalidate its local marker.
     // Keep the identity needed for offline access and for recovering its drafts.
-    if (m_sessionPersisted && !SessionStore::remove(m_root))
+    if (m_sessionPersisted && (!SessionStore::remove(m_root) || unread))
         saveLastUser();
     m_sessionPersisted = false;
 }
@@ -1129,6 +1169,20 @@ void Lem::refreshContracts(bool fromManualSync, bool includeStations) {
     }
     if (!restoring && !online())
         return;
+    if (restoring) {
+        // Android can start the transfer service while the app is visible.
+        // A restored upload may otherwise start only after the screen locks.
+        m_resumingUploads = false;
+        for (auto it = m_reports.constBegin(); it != m_reports.constEnd(); ++it) {
+            const auto report = it.value().toObject();
+            if (report["dirty"].toBool() && report["owner_id"] == m_user.value("id") &&
+                !report["_defer_photo_sync"].toBool() && !report["_conflict"].toBool() &&
+                !report.contains("_contract_unavailable") && correctionAllowed(report)) {
+                m_resumingUploads = true;
+                break;
+            }
+        }
+    }
     m_sessionRetry.stop();
     m_refreshing = true;
     m_interventionRefreshPending = false;
@@ -1263,6 +1317,10 @@ void Lem::selectContract(QString id) {
     if (m_busy || !m_qveCopyTarget.isEmpty() || attachingFiles() || m_user.isEmpty())
         return;
     if (id != m_contract) {
+        // Leaving an intervention can clear the report before QML sees the
+        // next page. Release its pending edits while we still know the ID.
+        if (!m_current.isEmpty())
+            reportSyncBoundary();
         m_contract = id;
         m_chargers = m_catalogues[id].toArray();
         m_current = {};
@@ -1384,7 +1442,7 @@ QVariantList Lem::buildChargerRows() const {
 }
 
 // Show cached reports immediately, refresh clean observer/stale copies, or create a draft.
-// Switching reports also releases photographs deferred until a question-group boundary.
+// Switching reports also releases deferred edits and evidence for the previous report.
 bool Lem::openReport(QString chargerId, QString reportId) {
     if (m_busy || !m_qveCopyTarget.isEmpty() || attachingFiles() || m_user.isEmpty() || m_deletedReports.contains(reportId)) {
         if (reportId.isEmpty())
@@ -1492,12 +1550,7 @@ bool Lem::openReport(QString chargerId, QString reportId) {
     QString checklistError;
     const auto configured = Checklist::forCharger(QJsonDocument::fromJson(f.readAll()).object(), details, &checklistError);
     if (!checklistError.isEmpty()) { status(checklistError); return false; }
-    QJsonObject answers;
-    const QMap<QString, QString> identityFields{{"EST.02", "manufacturer"}, {"EST.03", "model"}, {"EST.04", "serial"}};
-    for (auto it = identityFields.begin(); it != identityFields.end(); ++it)
-        if (!details[it.value()].toString().isEmpty())
-            answers[it.key()] = QJsonObject{{"value", details[it.value()]}, {"notes", ""}};
-    answers["FIN.02"] = QJsonObject{{"value", m_user["name"]}, {"notes", ""}};
+    const auto answers = Checklist::initialAnswers(configured, details, m_user["name"].toString());
     const auto started = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     QJsonObject snapshot{{"charger", details}, {"contract", contract}};
     if (!job.isEmpty()) {
@@ -1521,9 +1574,11 @@ bool Lem::openReport(QString chargerId, QString reportId) {
     if (!checkpointReport(draft, "O novo rascunho não foi criado. Tente novamente após verificar o armazenamento."))
         return false;
     // Only leave the previous report once we can open the new one.
-    reportSyncBoundary();
+    releasePhotoSync(m_current.value("id").toString());
     m_current = draft;
     m_template = configured;
+    // Queue creation immediately. Subsequent edits start their own hold.
+    scheduleSync(0);
     status("Novo rascunho guardado no dispositivo.");
     emit draftCreated(draft["id"].toString());
     return true;
@@ -1596,6 +1651,17 @@ QJsonObject Lem::receivedPhotoPaths(QJsonObject report) const {
     return report;
 }
 
+// Never recalculate archived assessments or use retired readings to
+// determine the current result. Keep the saved provenance verbatim.
+static QJsonObject assessCurrent(const QJsonObject &schema, QJsonObject answers, bool suggest = false,
+                                 const QMap<QString, MaintenanceRules::Assessment> &previous = {}) {
+    const auto active = QuestionIdentity::activeAnswers(schema, answers);
+    const auto calculated = MaintenanceRules::apply(active, suggest, schema["version"].toInt(), previous);
+    for (auto it = calculated.begin(); it != calculated.end(); ++it)
+        answers[it.key()] = it.value();
+    return answers;
+}
+
 // Hot input path: update memory and queue a small journal instead of rewriting the cache.
 // _edit_seq distinguishes newer local typing from an older in-flight server snapshot.
 void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
@@ -1650,12 +1716,14 @@ void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
     if (version >= 7 && valueChanged &&
         (key == "MAN.11" || key == (version >= 8 ? "MAN.13" : "MAN.12") ||
          key == (version >= 8 ? "MAN.20" : "MAN.18") || (version >= 9 && (key == "MAN.12" || key == "MAN.14")))) {
-        const auto previousResults = MaintenanceRules::calculate(payload.value("answers").toObject(), version);
-        answers = MaintenanceRules::apply(answers, true, version, previousResults);
+        const auto previousResults = MaintenanceRules::calculate(
+            QuestionIdentity::activeAnswers(m_template, payload.value("answers").toObject()), version);
+        answers = assessCurrent(m_template, answers, true, previousResults);
     }
     payload["answers"] = answers;
     m_current["payload"] = payload;
     m_current["dirty"] = true;
+    m_current["_defer_photo_sync"] = true;
     m_current["_edit_seq"] = m_current["_edit_seq"].toDouble() + 1;
     queueEdits(m_current);
     m_reports[m_current.value("id").toString()] = m_current;
@@ -1663,7 +1731,6 @@ void Lem::answer(QString key, QString value, QString notes, bool readingOnly) {
         status("Report demasiado grande. Reduza o texto das observações antes de concluir.");
     else
         emit changed();
-    scheduleSync();
 }
 // Focus is an explicit request to replace a generated observation. A custom
 // observation, even one with identical wording, has no marker and is preserved.
@@ -1692,8 +1759,9 @@ void Lem::setAssessment(QString key, QString assessment) {
     auto answers = payload["answers"].toObject();
     auto answer = answers[key].toObject();
     const int version = m_template["version"].toInt();
-    const bool fixedTrip = (version >= 9 && MaintenanceRules::instantaneousTrip(answers))
-                           || (version >= 10 && MaintenanceRules::selectiveTrip(answers));
+    const auto active = QuestionIdentity::activeAnswers(m_template, answers);
+    const bool fixedTrip = (version >= 9 && MaintenanceRules::instantaneousTrip(active))
+                           || (version >= 10 && MaintenanceRules::selectiveTrip(active));
     if (key == "MAN.14" && fixedTrip &&
         (assessment == "OK" || MaintenanceRules::reading(answers, key, 1, "ms") >= 0)) return;
     // Keep an unavailable reading when changing its manually selected outcome.
@@ -1714,14 +1782,15 @@ void Lem::setAssessment(QString key, QString assessment) {
     }
     answers[key] = answer;
     // A manual OK cannot override a measured failure; custom notes still survive.
-    if (m_template["version"].toInt() >= 7) answers = MaintenanceRules::apply(answers, false, m_template["version"].toInt());
+    if (m_template["version"].toInt() >= 7) answers = assessCurrent(m_template, answers);
     payload["answers"] = answers;
     m_current["payload"] = payload;
     m_current["dirty"] = true;
+    m_current["_defer_photo_sync"] = true;
     m_current["_edit_seq"] = m_current["_edit_seq"].toDouble() + 1;
     queueEdits(m_current);
     m_reports[m_current["id"].toString()] = m_current;
-    emit changed(); scheduleSync();
+    emit changed();
 }
 QString Lem::localPath(QUrl url) const {
     return url.isLocalFile() ? url.toLocalFile() : url.toString();
@@ -1732,7 +1801,7 @@ void Lem::attach(QString key, QUrl url) {
 
 // Validate and copy an image into private storage before adding it to the report journal.
 // Use the captured reportId, which may differ from the report currently on screen.
-bool Lem::attachToReport(QString reportId, QString key, QUrl url) {
+bool Lem::attachToReport(QString reportId, QString key, QUrl url, bool cameraResult) {
     auto report = m_current.value("id").toString() == reportId
                       ? m_current
                       : m_reports.value(reportId).toObject();
@@ -1810,12 +1879,59 @@ bool Lem::attachToReport(QString reportId, QString key, QUrl url) {
         status("Limite por ficheiro: 20 MiB por fotografia ou 60 MiB por vídeo."); return false;
     }
     auto existing = report["photos"].toArray();
+    QString id;
+    if (cameraResult) {
+        // Android can replay a result if the process died between committing the
+        // journal and removing the mailbox. Each new capture gets a fresh temporary
+        // name, even when the user selects the same image twice.
+        const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+        const auto capture = "camera/" + QFileInfo(f).fileName().toUtf8() + '/' + digest;
+        id = QUuid::createUuidV5(QUuid(reportId), capture).toString(QUuid::WithoutBraces);
+        for (const auto &entry : existing) {
+            const auto prior = entry.toObject();
+            if (prior["id"] != id) continue;
+            if (prior["uploaded"].toBool() && prior["digest"].toString().toLatin1() == digest.toHex())
+                return true;
+            // The journal can survive a crash that lost the newly written file.
+            // Only restore our own unacknowledged copy from the identical capture.
+            const auto path = cacheDir() + "/photos/" + id + ext;
+            const QFileInfo target(path);
+            if (prior["uploaded"].toBool() || prior["checkpoint"] != key || QFileInfo(target.absolutePath()).isSymLink() ||
+                prior["size"].toInteger() != bytes.size() || target.isSymLink() ||
+                QUrl(prior["path"].toString()) != QUrl::fromLocalFile(path))
+                return false;
+            qint64 previousSize = 0;
+            if (target.exists()) {
+                QFile copy(path);
+                if (!target.isFile() || !copy.open(QIODevice::ReadOnly) || copy.size() > bytes.size())
+                    return false;
+                previousSize = copy.size();
+                const auto expected = previousSize == bytes.size() ? digest :
+                    QCryptographicHash::hash(QByteArrayView(bytes).first(previousSize), QCryptographicHash::Sha256);
+                QCryptographicHash sha(QCryptographicHash::Sha256);
+                if (!sha.addData(&copy) || sha.result() != expected || copy.error() != QFile::NoError)
+                    return false;
+                if (previousSize == bytes.size())
+                    return true;
+            }
+            QSaveFile repair(path);
+            if (!QDir().mkpath(target.absolutePath()) || !repair.open(QIODevice::WriteOnly) ||
+                repair.write(bytes) != bytes.size() || !repair.commit()) {
+                status("Não foi possível guardar a evidência.");
+                return false;
+            }
+            m_photoBytes += bytes.size() - previousSize;
+            return true;
+        }
+    } else {
+        id = uuid();
+    }
     qint64 total = bytes.size();
     for (auto value : existing) total += value.toObject()["size"].toDouble();
     if (existing.size() >= 200 || total > 400 * 1024 * 1024) {
         status("Limite por report: 200 evidências e 400 MiB."); return false;
     }
-    QString id = uuid(), path = cacheDir() + "/photos/" + id + ext;
+    const auto path = cacheDir() + "/photos/" + id + ext;
     QDir().mkpath(cacheDir() + "/photos");
     QSaveFile dest(path);
     if (!dest.open(QIODevice::WriteOnly)) {
@@ -1851,8 +1967,8 @@ bool Lem::attachToReport(QString reportId, QString key, QUrl url) {
     if (m_current.value("id").toString() == reportId)
         m_current = report;
     m_photoBytes += bytes.size();
-    m_syncState = "Fotografias guardadas · envio ao mudar de grupo ou sair do report";
-    status("Evidência guardada no dispositivo. Será enviada ao mudar de grupo ou sair do report.");
+    m_syncState = "Guardado no dispositivo · envio ao sair ou concluir o report";
+    status("Evidência guardada no dispositivo. Será enviada ao sair ou concluir o report.");
     return true;
 }
 
@@ -1940,13 +2056,12 @@ bool Lem::editPhoto(QString photoId, int quarterTurns, qreal x, qreal y, qreal w
         if (m_current["id"].toString() == reportId) m_current = report;
         m_photoBytes += size;
         removeCachedPhoto(old);
-        status("Fotografia editada. Envio ao mudar de grupo ou sair do report.");
+        status("Fotografia editada. Envio ao sair ou concluir o report.");
     });
-    watcher->setFuture(QtConcurrent::run(&m_editPool, [source, target, x, y, width, height, mime, quarterTurns]() -> qint64 {
-        QImageReader reader(source); reader.setAutoTransform(true);
-        const auto dimensions = reader.size();
-        if (!dimensions.isValid() || qint64(dimensions.width()) * dimensions.height() > 40000000) return -1;
-        auto image = reader.read(); if (image.isNull()) return -1;
+    watcher->setFuture(QtConcurrent::run(&m_editPool, [source, target, x, y, width, height, mime, quarterTurns, old]() -> qint64 {
+        auto image = EvidenceMedia::readStoredPhoto(source, mime, EvidenceMedia::PhotoUse::Edit,
+                                                    old["size"].toInteger(), old["digest"].toString());
+        if (image.isNull()) return -1;
         // Match the preview: decode EXIF, rotate, then crop in the rotated space.
         // One encoding and one journal replacement cover the entire edit.
         if (quarterTurns) image = image.transformed(QTransform().rotate(quarterTurns * 90));
@@ -2118,6 +2233,7 @@ void Lem::removePhoto(QString photoId) {
     m_current["deleted_photos"] = deleted;
     m_current["_explicit_photo_removals"] = explicitRemovals;
     m_current["dirty"] = true;
+    m_current["_defer_photo_sync"] = true;
     m_current["_edit_seq"] = m_current["_edit_seq"].toDouble() + 1;
     m_reports[reportId] = m_current;
     if (!persist()) {
@@ -2128,8 +2244,7 @@ void Lem::removePhoto(QString photoId) {
     }
     removeCachedPhoto(removed);
     emit changed();
-    status("Fotografia removida do rascunho. A remoção será enviada automaticamente.");
-    scheduleSync();
+    status("Fotografia removida do rascunho. Envio ao sair ou concluir o report.");
 }
 
 // Called only after durable removal, including a retry once an upload releases its handle.
@@ -2203,9 +2318,13 @@ void Lem::takeCapture(QString key, bool video) {
 // Delete a successful temporary capture only after the private report copy was saved.
 void Lem::checkCameraResult() {
 #ifdef Q_OS_ANDROID
+    consumeCameraResult(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+#endif
+}
+
+void Lem::consumeCameraResult(const QString &cache) {
     if (m_busy)
         return;
-    const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QFile result(cache + "/camera-result.json");
     if (!result.open(QIODevice::ReadOnly))
         return;
@@ -2234,8 +2353,10 @@ void Lem::checkCameraResult() {
         status("O report desta captura foi apagado; fotografia descartada.");
         return;
     }
-    // Wait until the original user's cached report is available after recreation/login.
-    if (m_user.isEmpty() || !m_reports.contains(reportId))
+    // An observer can also cache this report. Leave the owner's result pending
+    // instead of treating a read-only account as a rejected camera attachment.
+    if (m_user.isEmpty() || !m_reports.contains(reportId) ||
+        m_reports.value(reportId).toObject()["owner_id"] != m_user["id"])
         return;
     const auto source = QFileInfo(data["path"].toString()).canonicalFilePath();
     const auto directory = QFileInfo(cache + "/camera").canonicalFilePath();
@@ -2244,7 +2365,7 @@ void Lem::checkCameraResult() {
         status("Fotografia da câmara em falta.");
         return;
     }
-    if (attachToReport(reportId, data["checkpoint"].toString(), QUrl::fromLocalFile(source))) {
+    if (attachToReport(reportId, data["checkpoint"].toString(), QUrl::fromLocalFile(source), true)) {
         QFile::remove(source);
         result.remove();
     } else {
@@ -2252,7 +2373,6 @@ void Lem::checkCameraResult() {
         QFile::remove(cache + "/camera-result.failed.json");
         result.rename(cache + "/camera-result.failed.json");
     }
-#endif
 }
 
 int Lem::pendingCount() const {
@@ -2630,14 +2750,43 @@ void Lem::beginReportCorrection() {
                     if (target.isEmpty() || QFileInfo::exists(target)) continue;
                     const auto local = QUrl(photo["path"].toString()).toLocalFile();
                     if (local.isEmpty()) continue;
+                    // Corrections replace originals by a new ID and never edit
+                    // bytes in place. Hard links survive removal of either path.
+                    std::error_code linkError;
+                    std::filesystem::create_hard_link(QFile(local).filesystemFileName(),
+                                                      QFile(target).filesystemFileName(), linkError);
+                    if (!linkError) continue;
                     QFile input(local);
                     QSaveFile output(target);
                     if (input.open(QIODevice::ReadOnly) && output.open(QIODevice::WriteOnly) &&
                         ReportBundle::copy(input, output)) output.commit();
                 }
             }));
-        }, "application/json", [this](int, QString detail) {
-            m_busy = false; status("Não foi possível abrir a correção. O original foi conservado. " + detail);
+        }, "application/json", [this, sourceId, requestId](int code, QString detail) {
+            const auto message = "Não foi possível abrir a correção. O original foi conservado. " + detail;
+            const auto failed = [this, message] {
+                m_busy = false;
+                status(message);
+            };
+            if (code != 409 || QUuid(requestId).isNull()) {
+                failed();
+                return;
+            }
+            // After a lost opening reply, another desktop may have cancelled
+            // this copy. A conflict alone does not prove that the ID is spent.
+            request("GET", "/api/reports/" + requestId + "/exists", {},
+                [failed](QByteArray) { failed(); }, "application/json",
+                [this, sourceId, requestId, message, failed](int result, QString) {
+                    auto source = m_reports.value(sourceId).toObject();
+                    if (result == 410 && source.value("_correction_request_id") == requestId) {
+                        source.remove("_correction_request_id");
+                        const bool current = m_current.value("id") == sourceId &&
+                            m_current.value("_correction_request_id") == requestId;
+                        if (checkpointReport(source, message) && current)
+                            m_current.remove("_correction_request_id");
+                    }
+                    failed();
+                });
         });
 }
 
@@ -2662,12 +2811,12 @@ bool Lem::setCorrectionTimes(QString started, QString finished) {
     corrected["started"] = payload["started"];
     corrected["finished"] = payload["finished"];
     corrected["dirty"] = true;
+    corrected["_defer_photo_sync"] = true;
     corrected["_edit_seq"] = corrected["_edit_seq"].toDouble() + 1;
     if (!checkpointReport(corrected, "Não foi possível guardar as datas. As datas anteriores foram conservadas. Tente novamente após verificar o armazenamento."))
         return false;
     m_current = corrected;
     status("Datas da correção guardadas.");
-    scheduleSync();
     return true;
 }
 
@@ -2691,7 +2840,7 @@ void Lem::finish() {
         (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]) || m_current["status"].toString() == "closed")
         return;
     auto answers = m_current["payload"].toObject()["answers"].toObject();
-    if (m_template["version"].toInt() >= 7) answers = MaintenanceRules::apply(answers, false, m_template["version"].toInt());
+    if (m_template["version"].toInt() >= 7) answers = assessCurrent(m_template, answers);
     auto photos = m_current["photos"].toArray();
     QStringList errors;
     for (const auto &entry : photos) {
@@ -2699,15 +2848,19 @@ void Lem::finish() {
         const auto mime = photo["mime"].toString();
         if (!photo["uploaded"].toBool() && mime.startsWith("image/") &&
             !EvidenceMedia::readableStoredPhoto(QUrl(photo["path"].toString()).toLocalFile(), mime))
-            errors << photo["checkpoint"].toString() + ": substitua a fotografia incompleta pelo original";
+            errors << QuestionIdentity::displayCode(m_template, photo["checkpoint"].toString()) + ": substitua a fotografia incompleta pelo original";
     }
-    if (m_template["version"].toInt() >= 7 && MaintenanceRules::reading(answers, "MAN.11") == 0)
-        errors << "MAN.11: o calibre configurado deve ser superior a zero";
+    const auto archived = QuestionIdentity::historicalKeys(m_template);
+    if (!archived.contains("MAN.11") && m_template["version"].toInt() >= 7 &&
+        MaintenanceRules::reading(answers, "MAN.11") == 0)
+        errors << QuestionIdentity::displayCode(m_template, "MAN.11") + ": o calibre configurado deve ser superior a zero";
     const QMap<QString, QString> identityFields{{"EST.02", "manufacturer"}, {"EST.03", "model"}, {"EST.04", "serial"}};
     for (auto s : m_template["sections"].toArray())
         for (auto i : s.toObject()["items"].toArray()) {
             auto item = i.toObject();
             auto id = item["id"].toString();
+            if (archived.contains(id)) continue;
+            const auto code = QuestionIdentity::displayCode(item);
             auto a = answers.value(id).toObject();
             auto value = a["value"].toString().trimmed();
             const auto measurementKey = m_template["version"].toInt() < 7 && Measurements::milliamp(id) ? Measurements::canonical(id) : item.value("measurement_key").toString(id);
@@ -2715,7 +2868,7 @@ void Lem::finish() {
             if (!selective && Measurements::digits(measurementKey) && !value.isEmpty()) {
                 bool valid = false;
                 const auto formatted = Measurements::format(measurementKey, value, &valid);
-                if (!valid) errors << id + ": valor numérico inválido";
+                if (!valid) errors << code + ": valor numérico inválido";
                 else {
                     value = formatted;
                     a["value"] = formatted;
@@ -2724,7 +2877,7 @@ void Lem::finish() {
             }
             const auto signature = m_current["payload"].toObject()["signatures"].toObject()[id].toObject();
             if (item["signature_required"].toBool() && signature.isEmpty())
-                errors << id + ": falta assinatura do técnico";
+                errors << code + ": falta assinatura do técnico";
             if (!signature.isEmpty()) {
                 bool signatureFound = false;
                 for (auto entry : photos) {
@@ -2732,37 +2885,37 @@ void Lem::finish() {
                     if (p["id"] == signature["photo_id"] && p["checkpoint"] == id && p["mime"] == "image/png") signatureFound = true;
                 }
                 if (!signatureFound || signature["signed_by"].toString() != value)
-                    errors << id + ": assinatura inválida; assine novamente";
+                    errors << code + ": assinatura inválida; assine novamente";
             }
             if (m_template["version"].toInt() >= 4 && identityFields.contains(id) && !Measurements::notApplicable(value) &&
                 value != m_current["snapshot"].toObject()["charger"].toObject()[identityFields.value(id)].toString().trimmed() && value.size() > 500)
-                errors << id + ": máximo 500 caracteres";
+                errors << code + ": máximo 500 caracteres";
             const auto notesLimit = item["kind"] == "notes" ? LEM_GENERAL_NOTE_CHARACTERS : LEM_ANSWER_CHARACTERS;
             if (a["notes"].toString().toUcs4().size() > notesLimit ||
                 a["value"].toString().toUcs4().size() > LEM_ANSWER_CHARACTERS)
-                errors << id + ": texto demasiado longo";
+                errors << code + ": texto demasiado longo";
             if (item["kind"] == "status" && !a["value"].toString().isEmpty() &&
                 !QStringList{"OK", "NOK", "NA"}.contains(a["value"].toString()))
-                errors << id + ": escolha OK, NOK ou N/A";
+                errors << code + ": escolha OK, NOK ou N/A";
             if (value.isEmpty() && !item["optional"].toBool())
-                errors << id + ": falta resposta";
+                errors << code + ": falta resposta";
             if (item["assessment_required"].toBool() && !Measurements::notApplicable(value) &&
                 a["assessment"] != "OK" && a["assessment"] != "NOK")
-                errors << id + ": escolha OK, NOK ou N/A";
+                errors << code + ": escolha OK, NOK ou N/A";
             if (item["reading_required"].toBool() && (value.compare("OK", Qt::CaseInsensitive) == 0 || value.compare("NOK", Qt::CaseInsensitive) == 0))
-                errors << id + ": falta valor medido";
+                errors << code + ": falta valor medido";
             if (!item["notes_disabled"].toBool() && (value == "NOK" || a["assessment"] == "NOK") && a["notes"].toString().trimmed().isEmpty())
-                errors << id + ": falta observação";
+                errors << code + ": falta observação";
             const bool testNotApplicable = Measurements::notApplicable(value) &&
                 !(item["assessment_required"].toBool() && (a["assessment"] == "OK" || a["assessment"] == "NOK"));
             if (item["na_notes_required"].toBool() && testNotApplicable && a["notes"].toString().trimmed().isEmpty())
-                errors << id + ": N/A precisa de observação";
+                errors << code + ": N/A precisa de observação";
             bool found = false;
             for (auto p : photos)
                 if (p.toObject()["checkpoint"].toString() == id && !p.toObject()["mime"].toString().startsWith("video/"))
                     found = true;
             if (item["photo_required"].toBool() && (item["photo_always"].toBool() || !testNotApplicable) && !found)
-                errors << id + ": falta fotografia";
+                errors << code + ": falta fotografia";
         }
     if (!errors.isEmpty()) {
         status("Não é possível concluir: " + errors.mid(0, 10).join("; "));
@@ -2807,6 +2960,7 @@ void Lem::finish() {
         if (!m_current["revision"].toInt() && !correction)
             m_current["_station_identity_at_start"] = stationIdentity(details);
         for (auto it = identityFields.begin(); it != identityFields.end(); ++it) {
+            if (archived.contains(it.key())) continue;
             const auto value = answers[it.key()].toObject()["value"].toString().trimmed();
             if (!value.isEmpty() && !Measurements::notApplicable(value)) details[it.value()] = value;
         }
@@ -3026,6 +3180,76 @@ void Lem::exportPreparedReport(QString kind, QUrl target) {
         }));
         return;
     }
+    downloadExport("/api/reports/" + m_current.value("id").toString() + "/" + kind, kind, target);
+}
+
+bool Lem::canReadRevisions() const {
+    return desktopCorrections() && m_user["role"] == "admin" && !m_token.isEmpty() &&
+           !m_busy && m_current["status"] == "closed" && !m_current["dirty"].toBool() &&
+           m_current["revision"].toInt() > 0;
+}
+
+void Lem::loadReportRevisions() {
+    if (!canReadRevisions()) return;
+    const auto rid = m_current["id"].toString();
+    m_busy = true;
+    status("A consultar o histórico do report…");
+    request("GET", "/api/reports/" + rid + "/revisions", {}, [this, rid](QByteArray data) {
+        m_busy = false;
+        const auto rows = QJsonDocument::fromJson(data).array();
+        if (m_current["id"] != rid || !canReadRevisions()) { emit changed(); return; }
+        if (rows.isEmpty()) { status("Não foi possível consultar o histórico."); return; }
+        status("Histórico do report atualizado.");
+        emit revisionsLoaded(rid, rows.toVariantList());
+    }, "application/json", [this](int, QString detail) {
+        m_busy = false;
+        status("Não foi possível consultar o histórico. " + detail);
+    });
+}
+
+void Lem::compareReportRevisions(QString rid, int before, int after) {
+    if (!canReadRevisions() || m_current["id"] != rid || before < 1 || after < 1 || before == after) {
+        emit revisionComparisonReady(rid, before, after, {}, "Selecione duas revisões diferentes de um report fechado.");
+        return;
+    }
+    const auto session = m_token;
+    const auto server = m_server;
+    const auto finish = [this, rid, before, after, session, server](const QVariantMap &result, QString error) {
+        m_busy = false;
+        // Never install either historical document in the live or offline report cache.
+        if (m_token != session || m_server != server || m_current["id"] != rid || !canReadRevisions()) {
+            emit changed();
+            return;
+        }
+        status(error.isEmpty() ? QStringLiteral("Comparação de revisões concluída.") : error);
+        emit revisionComparisonReady(rid, before, after, result, error);
+    };
+    m_busy = true;
+    status("A comparar revisões…");
+    const auto path = "/api/reports/" + rid + "/revisions/" + QString::number(before)
+                      + "/compare/" + QString::number(after);
+    request("GET", path, {}, [finish, before, after](QByteArray data) {
+        const auto result = QJsonDocument::fromJson(data).object();
+        if (result["before"].toInt() != before || result["after"].toInt() != after ||
+            result["revision"].toInt() < 1 || !result["changes"].isArray()) {
+            finish({}, "Resposta de comparação inválida. Atualize o histórico.");
+            return;
+        }
+        finish(result.toVariantMap(), {});
+    }, "application/json", [finish](int code, QString) {
+        finish({}, code == 404 || code == 410 ? "Revisão indisponível. Atualize o report e o histórico."
+                                              : "Não foi possível comparar as revisões. Verifique a ligação e tente novamente.");
+    });
+}
+
+void Lem::exportRevision(QString rid, int number, QString kind, QUrl target) {
+    if (!canReadRevisions() || m_current["id"] != rid || number < 1 ||
+        (kind != "pdf" && kind != "bundle") || !target.isLocalFile()) return;
+    // Never install a historical snapshot in the editable/offline cache.
+    downloadExport("/api/reports/" + rid + "/revisions/" + QString::number(number) + "/" + kind, kind, target);
+}
+
+void Lem::downloadExport(QString path, QString kind, QUrl target) {
     // Large exports are staged to disk, never accumulated as a report-sized QByteArray.
     auto staged = QSharedPointer<QTemporaryDir>::create(cacheDir() + "/export-XXXXXX");
     if (!staged->isValid()) { status("Não foi possível preparar o ficheiro de exportação."); return; }
@@ -3033,7 +3257,7 @@ void Lem::exportPreparedReport(QString kind, QUrl target) {
     const auto stagedPath = staged->filePath("download");
     m_busy = true;
     emit changed();
-    requestPhoto("/api/reports/" + m_current.value("id").toString() + "/" + kind,
+    requestPhoto(path,
         stagedPath, NetworkSecurity::responseLimit("/" + kind),
         [this, target, kind, staged, stagedPath](QSharedPointer<NetworkSecurity::FileBody> body) {
             if (body->writeFailed || body->exceeded || body->invalidRange ||
@@ -3989,7 +4213,8 @@ void Lem::trackReply(QNetworkReply *reply, QString method, QString path, bool up
             const auto pid = path.section('/', 5, 5).section('?', 0, 0);
             for (auto p : report["photos"].toArray())
                 if (p.toObject()["id"].toString() == pid)
-                    context += " · " + p.toObject()["checkpoint"].toString();
+                    context += " · " + QuestionIdentity::displayCode(report["template"].toObject(),
+                                                                      p.toObject()["checkpoint"].toString());
         }
     }
     m_transfers[id] = {{"title", title},

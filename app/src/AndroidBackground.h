@@ -67,7 +67,7 @@ private:
             QJniObject::callStaticMethod<void>("pt/lem/app/WorkOrderJob", "configure",
                 "(Landroid/content/Context;Ljava/lang/String;Z)V", context.object(), root.object<jstring>(), jboolean(scheduled));
         }
-        const bool transfer = m_lem.authenticated() && m_lem.backgroundTransferActive() &&
+        const bool transfer = m_lem.needsTransferService() &&
                               (m_transfer || qGuiApp->applicationState() == Qt::ApplicationActive);
         if (transfer != m_transfer) {
             m_transfer = transfer;

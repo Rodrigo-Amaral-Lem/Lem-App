@@ -2,13 +2,16 @@
 // Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 #pragma once
+#include <algorithm>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QRegularExpression>
 #include <QMap>
+#include <QSet>
 #include "MaintenanceMigration.h"
+#include "QuestionIdentity.h"
 
 // Correct display wording without rewriting frozen reports.
 namespace Checklist {
@@ -31,7 +34,7 @@ inline QJsonObject withoutNullOptionalAnswers(QJsonObject report) {
             for (auto entry : section.toObject()["items"].toArray()) {
                 const auto item = entry.toObject();
                 const auto id = item["id"].toString();
-                if (item["optional"].toBool() && answers.value(id).isNull()) {
+                if (section.toObject()["id"] != "ANT" && item["optional"].toBool() && answers.value(id).isNull()) {
                     answers.remove(id); changed = true;
                 }
             }
@@ -46,6 +49,11 @@ inline QString naNotesDefault(const QJsonObject &schema, const QString &key) {
             const auto item = entry.toObject();
             if (item["id"] == key) {
                 const auto note = item["na_notes_default"].toString();
+                // Older saved templates predate the isolation-test suggestion.
+                // Only apply it on a fresh N/A selection, never on report load.
+                if (note.isEmpty() && schema["version"].toInt() >= 8 &&
+                    (key == "MAN.16" || key == "MAN.17" || key == "MAN.18" || key == "MAN.19"))
+                    return QStringLiteral("Não realizado");
                 return key == "EST.15" ? paymentNote(note) : note;
             }
         }
@@ -53,13 +61,29 @@ inline QString naNotesDefault(const QJsonObject &schema, const QString &key) {
 }
 
 // Upgrade editable draft fields and optional notes while preserving closed history.
-inline QJsonObject correctedDraft(QJsonObject report) {
+inline QJsonObject migrateLegacyDraft(QJsonObject report) {
     auto schema = report["template"].toObject();
     const int version = schema.value("version").toInt();
     if (report["status"] != "draft" || schema.value("frozen_upload").toBool() || version < 6 || version > 10) return report;
     // Apply the same projection to editable answers and saved acknowledgements.
-    MaintenanceMigration::transformPayloads(report, [](QJsonObject payload) {
-        auto answers = payload["answers"].toObject();
+    const auto archived = QuestionIdentity::historicalKeys(schema);
+    MaintenanceMigration::transformPayloads(report, [archived, version](QJsonObject payload) {
+        if (!payload.value("answers").isObject()) return payload;
+        auto answers = payload.value("answers").toObject();
+        // Earlier clients saved untouched fields as null. Keep the original
+        // v6 entries that are about to be copied into retired_answers verbatim.
+        for (const auto &key : answers.keys()) {
+            const bool retiring = version == 6 &&
+                (key == "EST.10" || (key == "MAN.21" && answers.contains("MAN.22")));
+            if (archived.contains(key) || retiring) continue;
+            const auto saved = answers.value(key);
+            auto answer = saved.toObject();
+            if (answer.value("value").isNull()) answer["value"] = "";
+            if (answer.value("notes").isNull()) answer["notes"] = "";
+            if (saved.isNull() || answer != saved.toObject()) answers[key] = answer;
+        }
+        payload["answers"] = answers;
+        if (archived.contains("FIN.03")) return payload;
         auto finalNotes = answers.value("FIN.03").toObject();
         const auto previousText = finalNotes.value("value").toString();
         if (!previousText.isEmpty()) {
@@ -224,6 +248,16 @@ inline QJsonObject correctedDraft(QJsonObject report) {
     return MaintenanceMigration::tripModeReport(MaintenanceMigration::tripTimeReport(MaintenanceMigration::report(report)));
 }
 
+inline QJsonObject correctedDraft(QJsonObject report) {
+    if (report.value("status") != "draft" || report.value("template").toObject().value("frozen_upload").toBool())
+        return report;
+    report = migrateLegacyDraft(report);
+    const auto schema = report.value("template").toObject();
+    if (schema.value("version").toInt() == 10)
+        report["template"] = QuestionIdentity::withDisplayCodes(schema);
+    return report;
+}
+
 // Canonical connector names and order are shared with server/app/checklist.py.
 // Invalid counts fail visibly instead of silently dropping physical connectors.
 inline const QMap<QString, QString> &connectorAliases() {
@@ -299,18 +333,68 @@ inline QStringList connectorNames(QJsonValue value, QString *error) {
     }
     return result;
 }
+// Initial answers are editable. Opening an existing report or a correction must
+// respect the technician's changes, including intentionally cleared defaults.
+inline QJsonObject initialAnswers(const QJsonObject &configured, const QJsonObject &details,
+                                  const QString &technicianName) {
+    // Removed defaults would make the first draft PUT invalid. A reused display
+    // code must not give a new question the previous question's answer.
+    QSet<QString> active;
+    for (const auto section : configured["sections"].toArray()) {
+        if (section.toObject()["id"] == "ANT") continue;
+        for (const auto entry : section.toObject()["items"].toArray())
+            active.insert(entry.toObject()["id"].toString());
+    }
+    QJsonObject answers;
+    const auto setDefault = [&](const QString &key, const QString &value) {
+        if (active.contains(key))
+            answers[key] = QJsonObject{{"value", value}, {"notes", ""}};
+    };
+    for (const auto key : {"SEG.02", "SEG.03", "SEG.04", "SEG.06"})
+        setDefault(key, "OK");
+    for (const auto key : {"SEG.05", "MAN.03"})
+        setDefault(key, "NA");
+
+    // connectorNames already canonicalizes known aliases. An arbitrary label
+    // starting with AC (for example "AC + DC") cannot establish AC-only service.
+    const auto connectors = configured["load_test_connectors"].toArray();
+    const bool acOnly = !connectors.isEmpty() && std::all_of(connectors.begin(), connectors.end(), [](const QJsonValue &entry) {
+        const auto &aliases = connectorAliases();
+        const auto name = entry.toString();
+        return name == aliases.value("AC") || name == aliases.value("T2");
+    });
+    if (acOnly) setDefault("MAN.02", "NA");
+
+    const QMap<QString, QString> identityFields{{"EST.02", "manufacturer"}, {"EST.03", "model"}, {"EST.04", "serial"}};
+    for (auto it = identityFields.begin(); it != identityFields.end(); ++it) {
+        const auto value = details.value(it.value()).toString();
+        if (!value.isEmpty()) setDefault(it.key(), value);
+    }
+    setDefault("FIN.02", technicianName);
+    return answers;
+}
+
 inline QJsonObject forCharger(QJsonObject source, QJsonObject details, QString *error) {
     const auto names = connectorNames(details.value("connectors"), error);
     if (!error->isEmpty())
         return {};
-    QString prefix = "PC03";
-    for (const auto entry : source["sections"].toArray())
-        if (entry.toObject()["id"] == "CARG") prefix = "CARG";
+    if (!QuestionIdentity::validIdentities(source, error)) return {};
+    // The physical slot belongs to the saved connector list. The prototype
+    // may move within the form without changing any of those storage keys.
     QJsonObject prototype;
-    for (auto section : source["sections"].toArray())
-        if (section.toObject()["id"] == prefix)
-            for (auto item : section.toObject()["items"].toArray())
-                if (item.toObject()["id"].toString().startsWith(prefix + ".01.")) { prototype = item.toObject(); break; }
+    for (const auto section : source["sections"].toArray()) {
+        for (const auto entry : section.toObject()["items"].toArray()) {
+            const auto id = entry.toObject()["id"].toString();
+            if (id == "CARG.01.01" || id == "PC03.01.01") prototype = entry.toObject();
+        }
+    }
+    if (prototype.isEmpty()) {
+        source["load_test_connectors"] = QJsonArray::fromStringList(names);
+        return source;
+    }
+    const auto prototypeId = prototype.value("id").toString();
+    const auto firstCode = QuestionIdentity::displayCode(prototype);
+    const auto codePrefix = firstCode.endsWith(".01") ? firstCode.chopped(2) : firstCode + ".";
     QJsonArray generated;
     QMap<QString, int> seen;
     const auto displayed = names.isEmpty() ? QStringList{"tipo não indicado"} : names;
@@ -321,7 +405,10 @@ inline QJsonObject forCharger(QJsonObject source, QJsonObject details, QString *
         // Expand identity/label only. An allowlist here silently discarded new
         // form rules, such as photo_always or help, on each physical connector.
         auto item = prototype;
-        item["id"] = QString(prefix + ".01.%1").arg(i + 1, 2, 10, QChar('0'));
+        const auto slot = QString::number(i + 1).rightJustified(2, '0');
+        item["id"] = prototypeId.chopped(2) + slot;
+        if (prototype.contains("display_code"))
+            item["display_code"] = codePrefix + slot;
         item["label"] = "Teste de carga do conector " + name + suffix;
         if (!item.contains("kind")) item["kind"] = "status";
         if (!item.contains("photo_required")) item["photo_required"] = false;
@@ -332,16 +419,20 @@ inline QJsonObject forCharger(QJsonObject source, QJsonObject details, QString *
     auto sections = source["sections"].toArray();
     for (int i = 0; i < sections.size(); ++i) {
         auto section = sections[i].toObject();
-        if (section["id"] != prefix)
-            continue;
-        auto items = generated;
-        for (const auto item : section["items"].toArray())
-            if (!item.toObject()["id"].toString().startsWith(prefix + ".01."))
+        QJsonArray items;
+        for (const auto item : section["items"].toArray()) {
+            const auto id = item.toObject()["id"].toString();
+            if (id == prototypeId) {
+                for (const auto row : generated) items.append(row);
+            } else {
                 items.append(item);
+            }
+        }
         section["items"] = items;
         sections[i] = section;
     }
     source["sections"] = sections;
+    if (!QuestionIdentity::validIdentities(source, error)) return {};
     source["load_test_connectors"] = QJsonArray::fromStringList(names);
     return source;
 }
@@ -363,7 +454,14 @@ inline QJsonObject displayTemplate(QJsonObject source) {
         auto items = section["items"].toArray();
         for (int j = 0; j < items.size(); ++j) {
             auto item = items[j].toObject();
-            item["label"] = label(item);
+            if (section["id"] == "ANT") {
+                item["archived"] = true;
+                item.remove("copy_group");
+            } else {
+                item["label"] = label(item);
+            }
+            const auto group = QuestionIdentity::copyGroup(item, source["version"].toInt());
+            if (!group.isEmpty()) item["copy_group"] = group;
             items[j] = item;
         }
         section["items"] = items;

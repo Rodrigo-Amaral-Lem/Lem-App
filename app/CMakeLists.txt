@@ -2,7 +2,7 @@
 # Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 cmake_minimum_required(VERSION 3.25)
-project(Lem VERSION 0.19.1 LANGUAGES CXX)
+project(Lem VERSION 0.20.0 LANGUAGES CXX)
 set(LEM_PRERELEASE "" CACHE STRING "SemVer prerelease identifiers, for example rc.2")
 set(LEM_VERSION_NAME "${PROJECT_VERSION}")
 if(LEM_PRERELEASE)
@@ -11,7 +11,7 @@ if(LEM_PRERELEASE)
  endif()
  string(APPEND LEM_VERSION_NAME "-${LEM_PRERELEASE}")
 endif()
-set(LEM_VERSION_CODE 220 CACHE STRING "Increasing Android release code, including previews")
+set(LEM_VERSION_CODE 222 CACHE STRING "Increasing Android release code, including previews")
 if(NOT LEM_VERSION_CODE MATCHES "^[1-9][0-9]*$" OR LEM_VERSION_CODE GREATER 2100000000)
  message(FATAL_ERROR "Invalid Android version code")
 endif()
@@ -88,6 +88,7 @@ set_source_files_properties(qml/Interventions.qml PROPERTIES QT_RESOURCE_ALIAS I
 set_source_files_properties(qml/WorkOrders.qml PROPERTIES QT_RESOURCE_ALIAS WorkOrders.qml)
 set_source_files_properties(qml/RoutePlanner.qml PROPERTIES QT_RESOURCE_ALIAS RoutePlanner.qml)
 set_source_files_properties(qml/RouteCorrections.qml PROPERTIES QT_RESOURCE_ALIAS RouteCorrections.qml)
+set_source_files_properties(qml/RevisionComparison.qml PROPERTIES QT_RESOURCE_ALIAS RevisionComparison.qml)
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 set_source_files_properties(qml/Measurements.js PROPERTIES QT_RESOURCE_ALIAS Measurements.js)
 # QML's URI creates a Lem directory; keep it away from the Linux executable.
@@ -96,7 +97,7 @@ set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qml")
 qt_add_qml_module(Lem
  URI Lem VERSION 1.0
  OUTPUT_DIRECTORY "${QT_QML_OUTPUT_DIRECTORY}/Lem"
- QML_FILES qml/TaskRow.qml qml/TaskButton.qml qml/Interventions.qml qml/WorkOrders.qml qml/RoutePlanner.qml qml/RouteCorrections.qml qml/SignatureDialog.qml qml/Main.qml qml/Measurements.js qml/PhotoCropDialog.qml
+ QML_FILES qml/TaskRow.qml qml/TaskButton.qml qml/Interventions.qml qml/WorkOrders.qml qml/RoutePlanner.qml qml/RouteCorrections.qml qml/SignatureDialog.qml qml/RevisionComparison.qml qml/Main.qml qml/Measurements.js qml/PhotoCropDialog.qml
 )
 qt_add_resources(Lem branding PREFIX /branding BASE "${CMAKE_CURRENT_SOURCE_DIR}/../shared/branding"
  FILES ../shared/branding/lem-logo-tight.svg ../shared/branding/report-logos.json)
@@ -425,7 +426,7 @@ if(LEM_BUILD_TESTS)
  if(MSVC)
   target_compile_options(Lem-data-safety-test PRIVATE /utf-8)
  endif()
- foreach(scenario IN ITEMS storage signature rotation rejected-closure field-integrity migration-sync evidence-sync multipart cleanup)
+ foreach(scenario IN ITEMS storage signature rotation rejected-closure field-integrity migration-sync revision-restore evidence-sync multipart cleanup)
   add_test(NAME data-safety-${scenario} COMMAND Lem-data-safety-test ${scenario})
   set_tests_properties(data-safety-${scenario} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
  endforeach()
@@ -497,6 +498,11 @@ foreach(lem_target IN LISTS lem_targets)
   set_property(TARGET ${lem_target} PROPERTY QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
  endif()
  get_target_property(lem_sources ${lem_target} SOURCES)
+ # Never let a later template change the definitions used by the v6–v10 migrations.
+ if("src/Lem.cpp" IN_LIST lem_sources OR lem_target STREQUAL "Lem-migration-projection"
+    OR lem_target STREQUAL "Lem-connectors-test")
+  qt_add_resources(${lem_target} "${lem_target}_history" PREFIX / BASE "${CMAKE_CURRENT_SOURCE_DIR}/.." FILES ../shared/checklist-v10.json)
+ endif()
  if("src/Lem.cpp" IN_LIST lem_sources)
   target_sources(${lem_target} PRIVATE src/SessionStore.cpp src/SessionStore.h)
   if(WIN32)

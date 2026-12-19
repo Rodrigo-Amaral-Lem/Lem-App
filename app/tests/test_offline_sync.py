@@ -40,7 +40,7 @@ def temporary_workspace():
                 time.sleep(0.1)
 
 
-def main(binary, delete_ack=False, legacy_delete_ack=False):
+def main(binary, delete_ack=False, legacy_delete_ack=False, crash_put=""):
     root = Path(__file__).resolve().parents[2]
     with temporary_workspace() as td:
         folder = Path(td)
@@ -61,12 +61,13 @@ from app.models import ImportBatch
 from sqlalchemy import func, select
 app=create_app();counts={};lost=False;lost_delete=False;arm_delete=False;photo_active=0;photo_max=0;photo_gets=0;lost_correction=False;fail_contract_refresh=False
 legacy_identity_conflict = False
+failed_newer_put = False
 lost_import_path = None
 import_replayed_once = False
 @app.middleware('http')
 async def track(request,call_next):
  global lost,lost_delete,arm_delete,photo_active,photo_max,photo_gets,lost_correction,fail_contract_refresh
- global legacy_identity_conflict, lost_import_path, import_replayed_once
+ global legacy_identity_conflict, lost_import_path, import_replayed_once, failed_newer_put
  key=request.method+' '+request.url.path;counts[key]=counts.get(key,0)+1
  if request.method == 'POST' and request.url.path.endswith('/correction/commit') and not legacy_identity_conflict:
   legacy_identity_conflict = True
@@ -79,6 +80,10 @@ async def track(request,call_next):
   else:
    payload=await request.json();await asyncio.sleep(.3)
    marker=payload.get('payload',{}).get('answers',{}).get('FIN.03',{}).get('notes')
+   if marker == 'Medição Âncora / NEWER' and lost and not failed_newer_put:
+    # The client just recovered its last PUT. Interrupt the next one before it commits.
+    failed_newer_put = True
+    return JSONResponse({'detail': 'simulated interruption before save'}, status_code=503)
    if marker=='LOSE_DELETE_ACK':arm_delete=True
    if marker=='REJECT_413':return JSONResponse({'detail':'simulated report rejection'},status_code=413)
  if request.method=='GET' and '/photos/' in request.url.path:
@@ -109,9 +114,12 @@ def stats():return {'requests':counts,'import_replayed_once':import_replayed_onc
 """ + ("""
 import os
 import httpx
+from uuid import uuid4
 
 delete_cases = {}
 delete_faults = {}
+peer_headers = {}
+replacement_races = ('RACE_EVIDENCE_ACK', 'RACE_REPLACED_ACK')
 legacy_delete_ack = os.environ.get('LEM_TEST_LEGACY_DELETE_ACK') == '1'
 
 @app.middleware('http')
@@ -123,36 +131,69 @@ async def delete_ack_faults(request, call_next):
     if len(parts) == 3 and request.method == 'PUT':
         body = await request.json()
         marker = body['payload']['answers'].get('FIN.03', {}).get('notes')
-        if marker in ('RACE_DELETE_ACK', 'DROP_UPLOAD_ACK', 'DROP_DELETE_ACK'):
+        if marker in ('RACE_DELETE_ACK', *replacement_races, 'DROP_UPLOAD_ACK', 'DROP_DELETE_ACK'):
             delete_cases.setdefault(report_id, marker)
         return await call_next(request)
     case = delete_cases.get(report_id)
+    if (legacy_delete_ack and case in replacement_races and request.method == 'GET'
+            and len(parts) == 3 and request.query_params.get("include_stored_payload") == "true"):
+        # Replay an older report response that only carries the photo list.
+        response = await call_next(request)
+        if response.status_code != 200:
+            return response
+        document = json.loads(b"".join([part async for part in response.body_iterator]))
+        document.pop("last_revision_replaced_photo", None)
+        return JSONResponse(document)
+    if case == 'DROP_UPLOAD_ACK' and request.method == 'DELETE':
+        # The native process shares this disposable working directory. Release
+        # the response only after the technician has typed the newer note.
+        for _ in range(500):
+            if os.path.exists('edit-during-delete.json'):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise RuntimeError('No local edit during the pending deletion')
     if len(parts) != 5 or case in delete_faults:
         return await call_next(request)
     path = '/api/reports/' + report_id
-    if case == 'RACE_DELETE_ACK' and request.method == 'DELETE':
+    if case in ('RACE_DELETE_ACK', *replacement_races) and request.method == 'DELETE':
         # A has finished its GET. Give B a distinct session and write through
         # the real API immediately before dispatching A's DELETE.
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url='http://fixture') as writer:
-            version = {'X-Lem-Client-Version': request.headers['X-Lem-Client-Version']}
-            login = await writer.post('/api/login', headers=version, json={
-                'email': 'admin@lem.pt', 'password': 'IntegrationPassword123!',
-            })
-            login.raise_for_status()
-            headers = {**version, 'Authorization': 'Bearer ' + login.json()['token']}
+            # Device B keeps one session across the simulated races.
+            if not peer_headers:
+                version = {'X-Lem-Client-Version': request.headers['X-Lem-Client-Version']}
+                login = await writer.post('/api/login', headers=version, json={
+                    'email': 'admin@lem.pt', 'password': 'IntegrationPassword123!',
+                })
+                login.raise_for_status()
+                peer_headers.update(version, Authorization='Bearer ' + login.json()['token'])
+            headers = peer_headers
             current = (await writer.get(path, headers=headers)).raise_for_status().json()
             assert current['revision'] == int(request.query_params['base_revision'])
-            assert all(photo['id'] != parts[4] for photo in current['photos'])
-            payload = current['payload']
-            payload['answers']['FIN.03']['notes'] = 'Another device saved this answer'
-            saved = await writer.put(path, headers=headers, json={
-                'charger_id': current['charger_id'], 'base_revision': current['revision'],
-                'checklist_version': current['template']['version'], 'status': 'draft', 'payload': payload,
-            })
+            present = any(photo['id'] == parts[4] for photo in current['photos'])
+            assert present == (case == 'RACE_REPLACED_ACK')
+            if case in replacement_races:
+                photo, = current['photos']
+                old = await writer.get(path + '/photos/' + photo['id'], headers=headers)
+                saved = await writer.put(path + '/photos/' + str(uuid4()), headers=headers, data={
+                    'checkpoint': photo['checkpoint'], 'base_revision': current['revision'],
+                    'replaces_id': photo['id'],
+                }, files={'file': ('replacement.png', old.raise_for_status().content, photo['mime'])})
+            else:
+                payload = current['payload']
+                payload['answers']['FIN.03']['notes'] = 'Another device saved this answer'
+                saved = await writer.put(path, headers=headers, json={
+                    'charger_id': current['charger_id'], 'base_revision': current['revision'],
+                    'checklist_version': current['template']['version'], 'status': 'draft', 'payload': payload,
+                })
             revision = saved.raise_for_status().json()['revision']
         response = await call_next(request)
         delete_faults[case] = {'report_id': report_id, 'revision': revision, 'status': response.status_code}
+        if case in replacement_races:
+            # A loses the stale response and must validate the server on retry.
+            return JSONResponse({'detail': 'discarded DELETE response'}, status_code=503)
         if legacy_delete_ack:
             return JSONResponse({'id': parts[4], 'deleted': True, 'revision': revision})
         return response
@@ -169,7 +210,71 @@ async def delete_ack_faults(request, call_next):
 @app.get('/__test/delete-ack')
 def delete_ack_stats():
     return delete_faults
-""" if delete_ack else ""))
+""" if delete_ack else "") + ("""
+from pathlib import Path
+import httpx
+delayed = None
+race = os.environ['LEM_TEST_PUT_RACE']
+
+async def interrupted(marker):
+    # Wait until the parent has verified the abrupt exit. Never race a fixed sleep.
+    Path(marker).touch()
+    for _ in range(500):
+        if Path(marker + '-done').exists():
+            return
+        await asyncio.sleep(0.01)
+    raise RuntimeError('No exit during ' + marker)
+
+@app.middleware('http')
+async def delay_put(request, call_next):
+    global delayed
+    path = request.url.path
+    if not path.startswith('/api/reports/') or path.count('/') != 3:
+        return await call_next(request)
+    if request.method == 'PUT':
+        body = await request.json()
+        note = body['payload']['answers']['FIN.03']['notes']
+        if note == 'Pending PUT':
+            response = await call_next(request)
+            assert response.status_code == 200
+            await interrupted('accepted')
+            return response
+        if note == 'Ângela / retry' and not request.headers.get('X-Forwarded-Test'):
+            # Hold the exact second request in transit even after the App dies.
+            delayed = (path, body, {k: request.headers[k] for k in ('authorization', 'x-lem-client-version')})
+            await interrupted('delayed')
+            return JSONResponse({}, status_code=503)
+        if note == 'Inspeção / final' and race == 'stale':
+            # Simulate a stale GET after a revision rejection.
+            Path('stale').touch(exist_ok=False)
+            return JSONResponse({'detail': {'revision': 2}}, status_code=409)
+    response = await call_next(request)
+    if (race == 'incomplete' and request.method == 'GET' and Path('delivered').exists()
+            and not Path('incomplete').exists()):
+        # A partial recovery response proves neither success nor conflict.
+        Path('incomplete').touch()
+        return JSONResponse({})
+    if race == 'lost' and request.method == 'PUT' and response.status_code == 409:
+        return JSONResponse({}, status_code=503)
+    if request.method == 'GET' and delayed and delayed[0] == path:
+        # The old request commits immediately after the restart GET saw revision 1.
+        _, body, headers = delayed
+        delayed = None
+        if race == 'stale':
+            return response
+        headers['X-Forwarded-Test'] = '1'
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url='http://fixture') as writer:
+            if race == 'peer':
+                login = await writer.post('/api/login', headers={'X-Lem-Client-Version': headers['x-lem-client-version']},
+                                          json={'email': 'admin@lem.pt', 'password': 'IntegrationPassword123!'})
+                headers['authorization'] = 'Bearer ' + login.raise_for_status().json()['token']
+                body['payload']['answers']['FIN.03']['notes'] = 'Peer edit'
+            old = await writer.put(path, headers=headers, json=body)
+            assert old.raise_for_status().json()['revision'] == 2, old.text
+            Path('delivered').touch()
+    return response
+""" if crash_put else ""), encoding="utf-8")
         env = {
             **os.environ,
             "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(os.environ.get("LEM_SERVER_REPO", str(root.parent / "Server"))) / "server"), os.environ.get("PYTHONPATH", "") ])),
@@ -178,10 +283,14 @@ def delete_ack_stats():
             "DATABASE_URL": "sqlite:///" + str(folder / "test.db"),
             "NO_PROXY": "localhost,127.0.0.1",
             "QT_QPA_PLATFORM": "offscreen",
-            "LEM_TEST_IMPORT_REPLAY": "0" if delete_ack else "1",
+            "LEM_TEST_IMPORT_REPLAY": "0" if delete_ack or crash_put else "1",
+            "LEM_TEST_PUT_RACE": crash_put,
             "LEM_TEST_LEGACY_DELETE_ACK": "1" if legacy_delete_ack else "0",
             "LEM_BRANDING_TEST_OUTPUT": str(branding_output.resolve()),
         }
+        if crash_put:
+            # The abruptly terminated client cannot clean its own temporary directory.
+            env.update(TEMP=str(folder), TMP=str(folder), TMPDIR=str(folder))
         with socket.socket() as probe:
             # The acknowledgement variants run consecutively on the same test port.
             if os.name == "posix":
@@ -229,6 +338,28 @@ def delete_ack_stats():
                         return result.returncode
 
                     args = ("--network", "--xlsx", str(xlsx))
+                    if crash_put:
+                        state = ("--state", str(folder))
+                        assert run_native(*args, *state, "--crash-put") == 71
+                        (folder / "accepted-done").touch()
+                        assert run_native(*state, "--resume-put", "--again") == 72
+                        (folder / "delayed-done").touch()
+                        assert run_native(*state, "--resume-put") == 0
+                        marker = "stale" if crash_put == "stale" else "delivered"
+                        assert (folder / marker).is_file()
+                        if crash_put == "incomplete":
+                            assert (folder / "incomplete").is_file()
+                        auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.20.0")}
+                        login = client.post(URL + "/api/login", headers=auth,
+                                            json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
+                        auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
+                        rid = json.loads((folder / "put.json").read_text(encoding="utf-8"))["id"]
+                        report = client.get(URL + "/api/reports/" + rid, headers=auth).raise_for_status().json()
+                        expected = {"peer": (2, "Peer edit"), "stale": (1, "Pending PUT")}
+                        observed = report["revision"], report["payload"]["answers"]["FIN.03"]["notes"]
+                        assert observed == expected.get(crash_put, (3, "Inspeção / final"))
+                        print("PASS: abrupt exits", crash_put, observed)
+                        return
                     if delete_ack:
                         check_delete_ack(client, run_native, args, folder)
                         return
@@ -288,7 +419,7 @@ def check_delete_ack(client, run_native, args, folder):
     state = ("--state", str(folder))
     first = run_native(*args, *state, "--delete-ack")
     url = URL
-    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.19.1")}
+    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.20.0")}
     login = client.post(url + "/api/login", headers=auth,
                         json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
     auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
@@ -306,6 +437,11 @@ def check_delete_ack(client, run_native, args, folder):
     assert faults["RACE_DELETE_ACK"]["status"] == 409
     assert race_answer == "Another device saved this answer"
     assert raced["revision"] == faults["RACE_DELETE_ACK"]["revision"] and raced["status"] == "draft"
+    for case in ("RACE_EVIDENCE_ACK", "RACE_REPLACED_ACK"):
+        replaced = report(case)
+        assert faults[case]["status"] == 409
+        assert replaced["revision"] == faults[case]["revision"]
+        assert replaced["payload"]["answers"]["FIN.03"]["notes"] == case
     assert report("DROP_UPLOAD_ACK")["photos"] == []
 
     dropped = faults["DROP_DELETE_ACK"]
@@ -326,5 +462,7 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--delete-ack", action="store_true", help="run the focused DELETE ACK integration")
     modes.add_argument("--legacy-delete-ack", action="store_true", help="also replay the old server's unsafe ACK")
+    modes.add_argument("--crash-put", choices=("delayed", "peer", "lost", "stale", "incomplete"),
+                       default="", help="restart twice while PUTs are in flight")
     options = parser.parse_args()
-    main(options.binary, options.delete_ack or options.legacy_delete_ack, options.legacy_delete_ack)
+    main(options.binary, options.delete_ack or options.legacy_delete_ack, options.legacy_delete_ack, options.crash_put)

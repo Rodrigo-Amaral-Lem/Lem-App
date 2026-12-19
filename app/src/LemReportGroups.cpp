@@ -4,8 +4,12 @@
 // Local-first QVE/measurement reuse and drawn/imported signatures. Evidence is copied
 // under fresh IDs; source reports and their files remain immutable.
 #include "Lem.h"
+#include "QuestionIdentity.h"
 #include "SafeStorage.h"
 #include "Measurements.h"
+#include "MaintenanceRules.h"
+#include <algorithm>
+#include <limits>
 #include <QBuffer>
 #include <QDateTime>
 #include <QCryptographicHash>
@@ -20,14 +24,32 @@
 
 namespace {
 QString freshId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
-bool inScope(const QString &scope, const QString &id) {
-    return scope == "QVE" ? id.startsWith("QVE.") :
-        scope == "MAN" && QRegularExpression("^MAN\\.(0[4-9]|10)$").match(id).hasMatch();
+// Keep nearby numbered chargers together even when the catalogue is ordered by
+// date. With non-numeric IDs, prefer the longest shared station prefix.
+struct StationDistance {
+    int commonPrefix;
+    qint64 numberGap;
+};
+
+StationDistance distanceFrom(const QString &current, const QString &candidate) {
+    static const QRegularExpression numberSuffix(R"((\d+)$)");
+    const auto left = numberSuffix.match(current);
+    const auto right = numberSuffix.match(candidate);
+    int shared = 0;
+    while (shared < current.size() && shared < candidate.size() && current[shared] == candidate[shared])
+        ++shared;
+    if (left.hasMatch() && right.hasMatch() &&
+        current.left(left.capturedStart()) == candidate.left(right.capturedStart())) {
+        bool validLeft, validRight;
+        const auto a = left.captured().toLongLong(&validLeft);
+        const auto b = right.captured().toLongLong(&validRight);
+        if (validLeft && validRight) return {int(current.size()), qAbs(a - b)};
+    }
+    return {shared, std::numeric_limits<qint64>::max()};
 }
-bool hasGroup(QJsonObject report, const QString &scope) {
-    for (auto entry : report["template"].toObject()["sections"].toArray())
-        if (entry.toObject()["id"] == scope) return true;
-    return false;
+
+QSet<QString> copyKeys(const QJsonObject &report, const QString &scope) {
+    return QuestionIdentity::copyKeys(report.value("template").toObject(), scope);
 }
 }
 
@@ -101,26 +123,40 @@ void Lem::applyClosedIdentity(const QJsonObject &report) {
 QVariantList Lem::qveCopySources() const { return groupCopySources("QVE"); }
 QVariantList Lem::measurementCopySources() const { return groupCopySources("MAN"); }
 bool Lem::copyLocksCheckpoint(const QString &reportId, const QString &checkpoint) const {
-    return reportId == m_qveCopyTarget && inScope(m_copyScope, checkpoint);
+    const auto report = m_current["id"] == reportId ? m_current : m_reports.value(reportId).toObject();
+    if (QuestionIdentity::historicalKeys(report.value("template").toObject()).contains(checkpoint))
+        return true;
+    return !m_copyScope.isEmpty() && reportId == m_qveCopyTarget &&
+           copyKeys(m_current, m_copyScope).contains(checkpoint);
 }
 QVariantList Lem::groupCopySources(QString scope) const {
     QVariantList result;
+    const auto current = m_current["snapshot"].toObject()["charger"].toObject()["external_id"].toString().toUpper();
     for (auto row : chargers()) {
         const auto charger = row.toMap();
         if (charger["id"].toString() == m_current["charger_id"].toString()) continue;
+        const auto distance = distanceFrom(current, charger["external_id"].toString().toUpper());
         for (auto entry : charger["reports"].toList()) {
             const auto summary = entry.toMap();
             const auto id = summary["id"].toString();
             const auto cached = m_reports[id].toObject();
             if (m_deletedReports.contains(id) || cached["_conflict"].toBool() ||
-                (!cached.isEmpty() && !hasGroup(cached, scope))) continue;
+                (!cached.isEmpty() && copyKeys(cached, scope).isEmpty())) continue;
             result.append(QVariantMap{{"id", id}, {"charger_id", charger["id"]},
+                {"commonPrefix", distance.commonPrefix}, {"numberGap", distance.numberGap},
                 {"label", charger["external_id"].toString() + " · " +
                     (summary["status"].toString() == "closed" ? "Concluído" : "Rascunho") +
                     " · " + summary["started"].toString().left(16).replace('T', ' ') +
                     " · " + summary["identifier"].toString()}});
         }
     }
+    std::stable_sort(result.begin(), result.end(), [](const QVariant &left, const QVariant &right) {
+        const auto a = left.toMap();
+        const auto b = right.toMap();
+        if (a["commonPrefix"] != b["commonPrefix"])
+            return a["commonPrefix"].toInt() > b["commonPrefix"].toInt();
+        return a["numberGap"].toLongLong() < b["numberGap"].toLongLong();
+    });
     return result;
 }
 
@@ -134,7 +170,7 @@ void Lem::copyReportGroup(QString sourceId, QString scope) {
     }
     if (reportActionBlocked() || m_catalogueLoading || m_current["status"] != "draft" ||
         (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]) || m_current["_conflict"].toBool() ||
-        !hasGroup(m_current, scope) || !flushEdits()) return;
+        copyKeys(m_current, scope).isEmpty() || !flushEdits()) return;
     bool offered = false;
     for (auto v : groupCopySources(scope))
         if (v.toMap()["id"].toString() == sourceId) offered = true;
@@ -159,23 +195,44 @@ void Lem::beginQveCopy(QJsonObject source) {
     bool sameContract = false;
     for (auto row : m_chargers)
         if (row.toObject()["id"] == source["charger_id"]) sameContract = true;
-    if (!sameContract || !hasGroup(source, m_copyScope) || source["_conflict"].toBool() ||
+    if (!sameContract || copyKeys(source, m_copyScope).isEmpty() || source["_conflict"].toBool() ||
         source["charger_id"] == m_current["charger_id"]) {
         failQveCopy("A origem deve ser outro carregador do mesmo contrato, com o grupo solicitado."); return;
+    }
+    // Before v8 MAN.20 meant tightening, not earth resistance. Translate only
+    // this local working copy. Never attach a tightening photo to a reading.
+    const int version = source["template"].toObject()["version"].toInt();
+    if (m_copyScope == "MAN" && version < 8) {
+        auto payload = source["payload"].toObject();
+        auto answers = payload["answers"].toObject();
+        answers.remove("MAN.20");
+        if (version >= 6 && answers.contains("MAN.18")) answers["MAN.20"] = answers.value("MAN.18");
+        payload["answers"] = answers;
+        source["payload"] = payload;
+        QJsonArray mapped;
+        for (auto entry : source["photos"].toArray()) {
+            auto photo = entry.toObject();
+            if (photo["checkpoint"] == "MAN.20") continue;
+            if (version >= 6 && photo["checkpoint"] == "MAN.18") photo["checkpoint"] = "MAN.20";
+            mapped.append(photo);
+        }
+        source["photos"] = mapped;
     }
     m_qveCopySource = source;
     m_qveCopyPhotos = {};
     const auto cachedPhotos = m_reports[source["id"].toString()].toObject()["photos"].toArray();
-    QSet<QString> allowed;
-    for (auto section : m_current["template"].toObject()["sections"].toArray())
-        if (section.toObject()["id"] == m_copyScope)
-            for (auto item : section.toObject()["items"].toArray())
-                if (inScope(m_copyScope, item.toObject()["id"].toString())) allowed.insert(item.toObject()["id"].toString());
+    const auto allowed = copyKeys(m_current, m_copyScope);
+    // A group copy replaces all target answers and images. An older source
+    // missing even one target item must never erase the newer item's evidence.
+    if (allowed != copyKeys(source, m_copyScope)) {
+        failQveCopy("Os itens deste grupo diferem entre os reports. O grupo atual foi conservado.");
+        return;
+    }
     qint64 size = 0;
     int count = 0;
     for (auto entry : m_current["photos"].toArray()) {
         const auto p = entry.toObject();
-        if (!inScope(m_copyScope, p["checkpoint"].toString())) { ++count; size += qint64(p["size"].toDouble()); }
+        if (!allowed.contains(p["checkpoint"].toString())) { ++count; size += qint64(p["size"].toDouble()); }
     }
     for (auto entry : source["photos"].toArray()) {
         auto photo = entry.toObject();
@@ -243,14 +300,21 @@ void Lem::commitQveCopy() {
     auto report = m_current;
     auto payload = report["payload"].toObject();
     auto answers = payload["answers"].toObject();
-    for (auto key : answers.keys()) if (inScope(m_copyScope, key)) answers.remove(key);
+    const auto allowed = copyKeys(report, m_copyScope);
     const auto sourceAnswers = m_qveCopySource["payload"].toObject()["answers"].toObject();
-    for (auto section : report["template"].toObject()["sections"].toArray())
-        if (section.toObject()["id"] == m_copyScope)
-            for (auto item : section.toObject()["items"].toArray()) {
-                const auto key = item.toObject()["id"].toString();
-                if (inScope(m_copyScope, key) && sourceAnswers.contains(key)) answers[key] = sourceAnswers[key];
-            }
+    for (const auto &key : allowed) {
+        if (sourceAnswers.contains(key)) answers[key] = sourceAnswers.value(key);
+        else answers.remove(key);
+    }
+    if (allowed.contains("MAN.20") && answers.contains("MAN.20")) {
+        // The target may have a different MAN.11. Recompute just the copied
+        // earth result without re-offering dismissed notes on other readings.
+        const int version = report["template"].toObject()["version"].toInt();
+        const auto calculated = MaintenanceRules::apply(
+            QuestionIdentity::activeAnswers(report["template"].toObject(), answers), true, version,
+            MaintenanceRules::calculate(sourceAnswers, version));
+        answers["MAN.20"] = calculated["MAN.20"];
+    }
     payload["answers"] = answers;
     payload[m_copyScope == "QVE" ? "qve_copy" : "measurement_copy"] = QJsonObject{{"source_report_id", m_qveCopySource["id"]},
         {"source_charger_id", m_qveCopySource["charger_id"]},
@@ -262,7 +326,7 @@ void Lem::commitQveCopy() {
     qint64 total = 0;
     for (auto entry : report["photos"].toArray()) {
         const auto p = entry.toObject();
-        if (inScope(m_copyScope, p["checkpoint"].toString())) {
+        if (allowed.contains(p["checkpoint"].toString())) {
             if (!deleted.contains(p["id"])) deleted.append(p["id"]);
             if (!explicitRemovals.contains(p["id"])) explicitRemovals.append(p["id"]);
             for (const auto &predecessor : p["_replaces_photo_ids"].toArray())
@@ -280,7 +344,7 @@ void Lem::commitQveCopy() {
     for (const auto &path : m_qveCopyFiles) m_photoBytes += QFileInfo(path).size();
     for (auto entry : m_current["photos"].toArray()) {
         const auto oldPhoto = entry.toObject();
-        if (!inScope(m_copyScope, oldPhoto["checkpoint"].toString())) continue;
+        if (!allowed.contains(oldPhoto["checkpoint"].toString())) continue;
         const auto oldPath = SafeStorage::photoPath(cacheDir(), oldPhoto["id"].toString(), oldPhoto["mime"].toString());
         const QFileInfo f(oldPath);
         if (f.canonicalPath() == QFileInfo(cacheDir() + "/photos").canonicalFilePath()) {

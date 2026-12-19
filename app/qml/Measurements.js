@@ -3,6 +3,8 @@
 
 .pragma library
 
+function photoEntry(id) { return /^MAN\.(0[4-9]|10|13|14|1[6-9]|20)$/.test(id); }
+
 function canonical(id) { return /^MAN\.\d{2}$/.test(id) ? "PC02." + ("0" + (Number(id.slice(4)) + 1)).slice(-2) : id; }
 function milliamp(id) { return id === "MAN.11" || id === "MAN.12"; }
 function integerReading(id) { return milliamp(id) || id === "ms"; }

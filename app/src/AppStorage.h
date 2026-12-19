@@ -250,15 +250,18 @@ inline QString resolve(const QString &destination, const QString &legacySource =
         QSaveFile record(marker);
         if (!record.open(QIODevice::WriteOnly))
             return source;
-        record.write(QJsonDocument(QJsonObject{{"source", source}}).toJson());
-        if (!record.commit())
+        const auto bytes = QJsonDocument(QJsonObject{{"source", source}}).toJson();
+        if (record.write(bytes) != bytes.size() || !record.commit())
             return source;
     }
     if (!hasData(source))
         return destination;
     if (!copyTree(source, destination) || !relocateCaches(destination, source, destination))
         return source;
-    QFile::remove(marker);
+    // A surviving marker makes the next startup copy the old profile again.
+    // Keep edits at the source until the destination can be made authoritative.
+    if (!QFile::remove(marker))
+        return source;
     return destination;
 }
 inline QString prepare() {

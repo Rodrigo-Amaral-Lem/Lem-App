@@ -3,12 +3,49 @@
 
 package pt.lem.app;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Arrays;
+
 /** Runs on a normal JVM; no Android services or media are accessed. */
 public final class CameraFlowTest {
     private static void require(boolean condition) {
         if (!condition) throw new AssertionError("Unexpected camera lifecycle transition");
     }
-    public static void main(String[] args) {
+
+    private static void interruptedSelection() throws IOException {
+        File root = Files.createTempDirectory("lem-picker").toFile();
+        File directory = new File(root, "camera");
+        File destination = new File(directory, "capture-1.jpg");
+        byte[] selected = {3, 5, 7};
+        try {
+            // The camera cache was reclaimed before the picker returned.
+            CameraFlow.copySelection(new ByteArrayInputStream(selected), destination, selected.length);
+            require(Arrays.equals(Files.readAllBytes(destination.toPath()), selected));
+            require(!CameraFlow.needsProviderCopy(false, destination)); // Keep fallback camera output.
+
+            Files.write(destination.toPath(), new byte[] {3});
+            require(CameraFlow.needsProviderCopy(true, destination)); // A stale prefix is not a selection.
+            CameraFlow.copySelection(new ByteArrayInputStream(selected), destination, selected.length);
+            require(Arrays.equals(Files.readAllBytes(destination.toPath()), selected));
+
+            try {
+                CameraFlow.copySelection(new ByteArrayInputStream(new byte[65537]), destination, 65536);
+                throw new AssertionError("Oversized copy accepted");
+            } catch (IOException expected) {
+                require(Arrays.equals(Files.readAllBytes(destination.toPath()), selected));
+            }
+        } finally {
+            Files.deleteIfExists(destination.toPath());
+            Files.deleteIfExists(directory.toPath()); // No partial copy should remain.
+            Files.deleteIfExists(root.toPath());
+        }
+    }
+
+    public static void main(String[] args) throws IOException {
+        interruptedSelection();
         CameraFlow flow = new CameraFlow();
         require(flow.resume() == CameraFlow.OPEN_CAMERA);
         require(flow.resume() == CameraFlow.NONE); // No duplicate onResume launch.
@@ -29,6 +66,6 @@ public final class CameraFlowTest {
         restored.state = CameraFlow.FINISHED;
         restored.pause();
         require(restored.resume() == CameraFlow.NONE);
-        System.out.println("PASS: camera/picker lifecycle, recreation, fallback and completion");
+        System.out.println("PASS: camera/picker lifecycle, recreation, fallback, completion and interrupted selection");
     }
 }

@@ -42,6 +42,7 @@ public final class WorkOrderJob extends JobService {
     public static void configure(Context context, String root, boolean enabled) {
         JobScheduler jobs = context.getSystemService(JobScheduler.class);
         if (!enabled) {
+            WorkOrderDelivery.invalidateSession();
             jobs.cancel(IMMEDIATE);
             jobs.cancel(PERIODIC);
             NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -72,10 +73,11 @@ public final class WorkOrderJob extends JobService {
         // A replacement APK can use another provider even at the same version.
         // Only the active native session may schedule jobs for the current install.
         if (params.getExtras().getLong("packageUpdate", -1) != packageUpdate(this)) return false;
+        WorkOrderDelivery delivery = new WorkOrderDelivery();
         active.put(params.getJobId(), executor.submit(() -> {
             boolean retry = false;
             try {
-                poll(new File(params.getExtras().getString("root")));
+                poll(new File(params.getExtras().getString("root")), delivery);
             } catch (Exception error) {
                 retry = true;
             }
@@ -140,7 +142,7 @@ public final class WorkOrderJob extends JobService {
         }
     }
 
-    private void poll(File root) throws Exception {
+    private void poll(File root, WorkOrderDelivery delivery) throws Exception {
         JSONObject record = session(root);
         if (record == null) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
@@ -166,10 +168,11 @@ public final class WorkOrderJob extends JobService {
             // incorrect handset clocks cannot push a start notice past the server's 20:00 cutoff.
             if ("start".equals(event.getString("kind")) && SystemClock.elapsedRealtime() - sent >= event.optLong("valid_ms")) continue;
             String id = UUID.fromString(event.getString("id")).toString();
-            manager.notify(id, 0, new Notification.Builder(this, CHANNEL)
+            Notification notice = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Ordens de trabalho")
                     .setContentText(event.getString("message")).setStyle(new Notification.BigTextStyle().bigText(event.getString("message")))
-                    .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build());
+                    .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build();
+            if (!delivery.post(() -> manager.notify(id, 0, notice))) return;
             request(record, "PUT", device + "/" + id);
         }
     }

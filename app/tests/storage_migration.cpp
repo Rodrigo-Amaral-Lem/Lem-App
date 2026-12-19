@@ -108,6 +108,40 @@ int main(int argc, char **argv) {
     CHECK(check.open(QIODevice::ReadOnly));
     CHECK(check.readAll() == "fresh");
     CHECK(!QFile::exists(dest + "/.storage-migration.json"));
+#ifdef Q_OS_WIN
+    // A scanner can keep the marker open after the copy succeeds. A second
+    // startup must not overwrite edits made while migration was incomplete.
+    QTemporaryDir interrupted;
+    const auto former = interrupted.path() + "/Former";
+    const auto updated = interrupted.path() + "/Lem";
+    const auto marker = updated + "/.storage-migration.json";
+    const auto reportPath = QStringLiteral("/scope/tech/edits/report.json");
+    const auto imagePath = QStringLiteral("/scope/tech/photos/field.png");
+    write(former + "/scope/tech/cache.json", "{}");
+    write(former + reportPath, R"({"notes":"initial"})");
+    write(former + imagePath, "old photo");
+    write(marker, QJsonDocument(QJsonObject{{"source", former}}).toJson());
+    const auto handle = CreateFileW(QDir::toNativeSeparators(marker).toStdWString().c_str(),
+                                    GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(handle != INVALID_HANDLE_VALUE);
+    const auto active = AppStorage::resolve(updated);
+    CloseHandle(handle);
+    CHECK(QFile::exists(marker));
+    const auto offline = QJsonDocument(QJsonObject{
+        {"notes", QStringLiteral("Ligação Âncora / inspected")},
+        {"photos", QJsonArray{QJsonObject{{"path", QUrl::fromLocalFile(active + imagePath).toString()}}}},
+    }).toJson();
+    write(active + reportPath, offline);
+    write(active + imagePath, "offline bytes");
+    CHECK(AppStorage::resolve(updated) == updated && !QFile::exists(marker));
+    QFile recovered(updated + reportPath);
+    CHECK(recovered.open(QIODevice::ReadOnly));
+    const auto record = QJsonDocument::fromJson(recovered.readAll()).object();
+    CHECK(record["notes"] == QStringLiteral("Ligação Âncora / inspected"));
+    CHECK(record["photos"].toArray().first().toObject()["path"] == QUrl::fromLocalFile(updated + imagePath).toString());
+    QFile evidence(updated + imagePath);
+    CHECK(evidence.open(QIODevice::ReadOnly) && evidence.readAll() == "offline bytes");
+#endif
     // Explicit former location is found even when the organization directory changes.
     QTemporaryDir cross;
     const auto legacy = cross.path() + "/LegacyOrg/Former", fresh = cross.path() + "/Lem/Lem";

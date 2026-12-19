@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Versão 0.19.1 · Edição 2.42 · 15 de dezembro de 2026
+Android · Versão 0.19.2 · Edição 2.43 · 16 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -221,7 +221,23 @@ A contagem de respostas ajuda a acompanhar o progresso. A revisão final verific
 
 **OK** regista conformidade; **NOK** regista uma não conformidade; **N/A** significa que o item não é aplicável. Quando escolher NOK, descreva o problema nas observações. Em SEG.02 a SEG.06, o campo aparece automaticamente para NOK; em SEG.02 e SEG.04, aparece também para N/A. Não existe botão de observação nestas perguntas.
 
+### Verificar as respostas iniciais
+
+Num relatório novo, **SEG.02, SEG.03, SEG.04 e SEG.06** começam com **OK**. **SEG.05 e MAN.03** começam com **N/A**. Em **MAN.02**, a app só propõe N/A quando reconhece todos os conectores e são todos AC. Confirme cada resposta no local e corrija o que for necessário. Se apagar uma resposta, a app conserva essa escolha ao reabrir o rascunho.
+
+Em **MAN.16 a MAN.19**, ao escolher N/A, a app sugere «Não realizado». Ao começar a editar uma sugestão ou ao mudar a resposta, a app retira a sugestão intacta. Conserva as observações que escreveu ou alterou.
+
+Mantenha o dedo no campo de observações durante meio segundo para escrever. Um toque breve permite percorrer o formulário sem apagar a sugestão. **Adicionar observação** abre o campo de imediato. Toque fora do teclado para o ocultar. Em **Notas**, use o botão vermelho **Voltar ao report** para regressar.
+
 ## 05 Registar medições e avaliações
+
+### Ler o instrumento e guardar o valor
+
+Abra o campo de **MAN.04 a MAN.10, MAN.13, MAN.14 ou MAN.16 a MAN.20**. A primeira fotografia da pergunta aparece junto ao valor. Se estiver apenas no servidor, descarregue-a para a consultar. Pode preencher a medição sem fotografia e anexar a evidência obrigatória antes de concluir.
+
+Afaste dois dedos sobre a fotografia para ampliar e arraste com um dedo para centrar o visor. A ampliação mantém-se quando levantar os dedos e enquanto escreve. Pode ocultar o teclado com um toque na imagem. Escolha **Guardar** para aplicar o valor ou **Cancelar** para conservar a leitura anterior. Ao reabrir, volta a ver a imagem completa. A fotografia original mantém-se intacta.
+
+![Leitura de MAN.04 com a fotografia do instrumento. Dados fictícios.](manuals/images/medicao-android.png)
 
 Nos campos de medição, introduza o resultado do instrumento. Quando existirem botões OK e NOK junto ao valor, estes registam uma **avaliação separada**. Selecionar OK ou NOK não substitui a leitura obrigatória.
 
@@ -317,6 +333,8 @@ Uma fotografia anexada a outra pergunta não substitui a assinatura de FIN.02. P
 
 Se o teclado estiver aberto após escrever o nome, feche-o para ter mais espaço. Evite sair da área de desenho enquanto está a assinar e confirme a legibilidade antes de guardar.
 
+![Nome do técnico e botão Assinar em FIN.02. Dados fictícios.](manuals/images/assinatura-android.png)
+
 ## 08 Copiar dados de outro carregador
 
 A app permite reutilizar dados de **outro carregador do mesmo contrato**. Confirme no local se os resultados continuam aplicáveis ao equipamento de destino. A cópia não altera o relatório de origem.
@@ -324,13 +342,13 @@ A app permite reutilizar dados de **outro carregador do mesmo contrato**. Confir
 | Opção | O que é copiado |
 | --- | --- |
 | Copiar QVE de outro carregador… | Todo o grupo QVE, incluindo QVE.14, com respostas, observações e fotografias/vídeos associados. |
-| Copiar Medições de outro carregador… | Apenas MAN.04 a MAN.10, com observações e evidências associadas. Os outros itens MAN e MAN.24 mantêm-se. |
+| Copiar Medições de outro carregador… | MAN.04 a MAN.10 e MAN.20, com observações e evidências. A app volta a avaliar a resistência de terra com o valor de MAN.11 do destino. |
 
 1. No relatório de destino, abra o grupo **QVE** ou **MAN** e utilize a opção de cópia correspondente.
 
-2. Selecione o carregador/relatório de origem. Leia a identificação e confirme a aplicabilidade da informação.
+2. Abra a lista de origem pela seta. Os IDs com o mesmo prefixo e números mais próximos aparecem primeiro. Confira o carregador, o estado, a data e os códigos que serão substituídos.
 
-3. Confirme a cópia. Após a preparação dos ficheiros, são substituídos os dados do âmbito escolhido: todo o QVE na cópia QVE, ou apenas MAN.04 a MAN.10 na cópia de medições. Os restantes itens MAN mantêm-se.
+3. Escolha **Copiar** para substituir o QVE ou as medições indicadas. A origem fica intacta. Se as perguntas dos dois grupos forem incompatíveis, a app conserva o destino. Para desistir antes da cópia, escolha **Cancelar**.
 
 4. Aguarde o resultado da operação e reveja os valores, as observações e as evidências no destino. Complete ou corrija o que não se aplica.
 
@@ -346,7 +364,7 @@ Pode ser necessária Internet para descarregar evidências da origem. Se ocorrer
 
 ## 09 Rever e concluir a intervenção
 
-1. **Abra a revisão.** No rodapé do relatório, escolha **Rever report** ou **Rever**. A lista indica os itens por validar.
+1. **Abra a revisão.** No rodapé do relatório, escolha **Rever report** ou **Rever**. A lista indica os itens por validar. Em ecrãs baixos, percorra a lista e use **Abrir item** para ir à pergunta ou **Voltar ao report** para sair da revisão.
 
 2. **Corrija cada pendência.** Escolha **Abrir item** para regressar à pergunta. Preencha a resposta ou leitura, a observação exigida e a fotografia em falta.
 
@@ -374,7 +392,7 @@ O relatório fechado passa a ser consultado como registo da intervenção. Para 
 
 ## 10 Confirmar a sincronização
 
-A app guarda as alterações no dispositivo e organiza o envio em segundo plano. Respostas e ficheiros podem ser enviados em momentos diferentes. Escolha **Sincronizar** no rodapé para pedir o envio. O número entre parênteses indica os reports pendentes. Acompanhe o envio no estado da operação.
+A app tenta enviar o rascunho logo que o cria. Enquanto preenche o relatório, guarda as alterações no dispositivo. Uma pausa ou mudança de grupo mantém as alterações locais. Ao sair do relatório, mudar de intervenção ou contrato ou concluir o trabalho, a app volta a tentar o envio. Respostas e ficheiros podem chegar em momentos diferentes. Escolha **Sincronizar** no rodapé para pedir o envio. O número entre parênteses indica os reports pendentes. Acompanhe o envio no estado da operação.
 
 Pode voltar ao ecrã inicial ou mudar de aplicação enquanto descarrega evidências. Permita as notificações para acompanhar a transferência e tocar na notificação para regressar à Lem. Com sessão iniciada, o Android agenda a atualização dos contratos, dos carregadores do contrato selecionado e da base de IDs de PCVEs. A rede e a poupança de bateria podem adiar a atualização. Se encerrar a Lem ou se o sistema terminar o processo, reabra a app e repita o descarregamento para obter as evidências em falta.
 
@@ -432,6 +450,12 @@ A limpeza não apaga os originais da galeria nem as evidências do servidor. Tra
 
 ## 12 Exportar e consultar o histórico
 
+### Reconhecer perguntas antigas
+
+O código que vê corresponde ao formulário guardado. Pode ser diferente da chave permanente usada nos nomes e caminhos do ZIP. Consulte o formulário incluído no ZIP para os relacionar.
+
+Em **ANT - Registos anteriores**, pode consultar perguntas retiradas do formulário, mesmo que estivessem em branco ou tivessem apenas anexos. As respostas e evidências são só de leitura e ficam fora da contagem e da validação. Uma nova pergunta pode usar o mesmo número sem herdar a resposta anterior. A correção, comparação e restauração de revisões estão disponíveis para administradores na aplicação de computador.
+
 ### Guardar uma cópia para consulta ou entrega
 
 1. Abra um relatório **fechado**, escolha **Opções** no cabeçalho e procure a secção **Exportar**.
@@ -452,6 +476,10 @@ O nome dos ficheiros junta o ID do carregador e o nome do contrato no formato **
 **Exportação de um contrato inteiro:** está disponível na app para desktop Windows/Linux. No Android, exporte cada report pelo respetivo menu.
 
 ### Consultar intervenções anteriores
+
+Abra **Grupos** e escolha **ANT** quando estiver disponível. No exemplo, a pergunta SEG.09 conserva o resultado e a observação. A pergunta SEG.10 continua visível com a indicação **Sem resposta**.
+
+![Perguntas de uma versão anterior do formulário, em modo de leitura. Dados fictícios.](manuals/images/historico-android.png)
 
 Na lista de carregadores, abra o relatório fechado que pretende consultar. Os relatórios anteriores conservam o formulário e a informação histórica guardados na intervenção. Ao corrigir um destes relatórios no desktop, o administrador confirma a configuração em MAN.12 e a medição em MAN.14 segundo o formulário atual. Depois de a correção ser aceite e sincronizada, pode exportar no Android o PDF e o ZIP atualizados.
 
@@ -499,7 +527,7 @@ N/A dispensa a fotografia, incluindo em **MAN.13 e MAN.14**, mas pode exigir uma
 
 ### Observações sugeridas ao selecionar N/A
 
-Ao selecionar N/A com a observação vazia, a app sugere os motivos abaixo. Confirme e adapte o texto à situação real. Ao mudar o estado da pergunta, a sugestão automática inalterada é removida. Ao tocar ou clicar dentro do campo para escrever, apenas o texto sugerido é apagado imediatamente; o campo de observação continua aberto e com o cursor ativo para escrever. Uma observação escrita ou modificada pelo utilizador mantém-se, mesmo que tenha o mesmo texto de uma sugestão. Esta regra aplica-se a todas as perguntas com observações sugeridas, incluindo as sugestões das medições. Depois de dispensar uma sugestão, alterar outra medição mantém o campo vazio se a avaliação e o motivo continuarem iguais. O botão de observação pede confirmação antes de apagar o texto, mesmo quando obrigatório. Nesse caso, o campo fica visível e vazio e impede a conclusão até ser preenchido. Em **QVE.03**, a observação é opcional.
+Ao selecionar N/A com a observação vazia, a app sugere os motivos abaixo. Confirme e adapte o texto à situação real. Ao mudar o estado da pergunta, a sugestão automática inalterada é removida. Ao manter o dedo no campo durante meio segundo para escrever, apenas o texto sugerido é apagado imediatamente; o campo de observação continua aberto e com o cursor ativo para escrever. Uma observação escrita ou modificada pelo utilizador mantém-se, mesmo que tenha o mesmo texto de uma sugestão. Esta regra aplica-se a todas as perguntas com observações sugeridas, incluindo as sugestões das medições. Depois de dispensar uma sugestão, alterar outra medição mantém o campo vazio se a avaliação e o motivo continuarem iguais. O botão de observação pede confirmação antes de apagar o texto, mesmo quando obrigatório. Nesse caso, o campo fica visível e vazio e impede a conclusão até ser preenchido. Em **QVE.03**, a observação é opcional.
 
 | Item | Sugestão editável |
 | --- | --- |
@@ -510,6 +538,7 @@ Ao selecionar N/A com a observação vazia, a app sugere os motivos abaixo. Conf
 | QVE.03 | Botoneira sem dupla sinalização |
 | QVE.09 | Apertos não verificados devido a veículo em carga |
 | QVE.10 | QVE sem sinalética |
+| MAN.16 a MAN.19 | Não realizado |
 | MAN.22 | Apertos não verificados devido a veículo em carga |
 | Cada ensaio CARG.01 de conector | Veículo usado não compatível |
 | EST.15 | Sem TPM |

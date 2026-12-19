@@ -27,6 +27,20 @@ int main(int argc, char **argv) {
     CHECK(Checklist::label(historical) == "Teste de carga do conector AC Type 2 #1");
     CHECK(historical["label"] == "Teste de carga do conector Mennekes Type 2 #1");
     CHECK(Checklist::connectorText("2x Mennekes Type 2; CCS2") == "2x AC Type 2; CCS2");
+    const QJsonObject first{{"id", "q_000127"}, {"display_code", "MAN.13"}};
+    const QJsonObject second{{"id", "MAN.13"}, {"display_code", "QVE.27"}};
+    const auto form = [](const QJsonObject &a, const QJsonObject &b) {
+        const QJsonObject section{{"id", "TEST"}, {"items", QJsonArray{a, b}}};
+        return QJsonObject{{"sections", QJsonArray{section}}};
+    };
+    QString failure;
+    CHECK(QuestionIdentity::displayCode(form(first, second), "MAN.13") == "QVE.27");
+    CHECK(QuestionIdentity::displayCode(form(first, second), "q_000127") == "MAN.13");
+    CHECK(QuestionIdentity::validIdentities(form(first, second), &failure));
+    CHECK(!QuestionIdentity::validIdentities(form(first, first), &failure));
+    auto collision = second;
+    collision["display_code"] = first["display_code"];
+    CHECK(!QuestionIdentity::validIdentities(form(first, collision), &failure));
     QJsonObject example;
     for (auto entry : cases) {
         auto c = entry.toObject();

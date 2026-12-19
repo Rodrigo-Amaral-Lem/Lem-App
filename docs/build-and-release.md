@@ -1,10 +1,21 @@
 # Build and release the client
 
-This guide describes the current `0.19.1` source. Run all commands from the **App repository
+This guide describes the current `0.20.0` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-The release candidate uses app **0.19.1** and supports clients from **0.16.1** in both auth modes, Android code **220** and checklist **10**. Coordinate the server policy and client rollout. Install over the existing profile to preserve reports. Clients below 0.16.1 receive the upgrade explanation at login and on authenticated requests.
+App **0.20.0** uses Android code **222** and checklist **10**. Both authentication modes require
+Server 0.20.0 with a client minimum of 0.19.2 and a latest version of 0.20.0.
+Clients before 0.19.2 can edit historical rows.
+Back up the database and follow the [server upgrade](../../Server/docs/deployment.md) before
+distributing the app. Install over existing profiles to preserve reports. Verify that older
+clients receive an upgrade explanation at login and on authenticated requests.
+
+For an upgrade from a legacy data directory, test with a pending journal and a local photo.
+Lem copies the profile and updates private file URLs. It keeps using the source if the copy,
+URL update or removal of `.storage-migration.json` fails. Verify that edits made during that
+session and the photo survive the next start. Leave both directories intact during recovery.
+
 Prepare detailed messages and user-executed `git commit -S` commands under the
 [version policy](../../Common/docs/maintenance.md#version-policy).
 
@@ -297,7 +308,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, base version name `0.19.1` and version code **220**.
+currently declares package ID `pt.lem.app`, base version name `0.20.0` and version code **222**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

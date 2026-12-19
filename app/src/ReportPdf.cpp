@@ -2,6 +2,7 @@
 // Same Qt painting primitives as server/app/pdf_worker.py; layout lives in shared/report.
 #include "ReportPdf.h"
 #include "ReportNaming.h"
+#include "QuestionIdentity.h"
 #include <QBuffer>
 #include <QDateTime>
 #include <QFile>
@@ -116,7 +117,7 @@ QString ReportPdf::validate(const QJsonObject &report) {
             return "Existe uma fotografia sem item válido no report.";
         QFile file(pathFor(photo));
         if (!file.open(QIODevice::ReadOnly) || file.size() <= 0)
-            return "Falta a fotografia do item " + photo["checkpoint"].toString() +
+            return "Falta a fotografia do item " + QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString()) +
                    " neste dispositivo. Descarregue todas as fotografias antes de exportar offline.";
     }
     return {};
@@ -130,7 +131,7 @@ QByteArray ReportPdf::render(const QJsonObject &report, QString *error) {
         const auto mime = photo["mime"].toString();
         if (!photo["uploaded"].toBool() && mime.startsWith("image/") &&
             !EvidenceMedia::readableStoredPhoto(pathFor(photo), mime)) {
-            *error = "Fotografia incompleta em " + photo["checkpoint"].toString() + ". Obtenha o original antes de exportar.";
+            *error = "Fotografia incompleta em " + QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString()) + ". Obtenha o original antes de exportar.";
             return {};
         }
     }

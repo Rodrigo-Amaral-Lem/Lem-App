@@ -100,8 +100,9 @@ Open **Rever rota** after edits to ID membership, ordering, order bounds or the 
 
 ## Fill and review a report
 
-The groups are **SEG → SITE → QVE → EST → MAN → CARG → FIN**. Select a group tab or choose **Grupos** to jump directly to another section. Select **Opções** and confirm the report identifier. The **Opções do report** panel groups consultation, exports for closed reports, synchronization and management. Switching groups retains position and
-releases deferred evidence synchronization. Review shows missing answers, required photographs and
+The groups are **SEG → SITE → QVE → EST → MAN → CARG → FIN**. Select a group tab or choose **Grupos** to jump directly to another section. Select **Opções** and confirm the report identifier. The **Opções do report** panel groups consultation, exports for closed reports, synchronization and management. Switching groups retains position. Creation queues an immediate send. Further edits stay
+local through group changes and pauses. Leaving the report, changing intervention or contract,
+closing the report or choosing **Sincronizar** allows pending work to be sent. Review shows missing answers, required photographs and
 required observations; tapping an issue returns to the field.
 
 Status questions use OK/NOK/N/A. Measurement questions keep the reading separate from `assessment`.
@@ -130,6 +131,19 @@ Both actions require a current revision and are audited. Other authorized users 
 also receives current catalogue data and refreshes an open report without local edits, so a report
 closed by its owner is shown as closed on the viewing device. Local unsent work is preserved if
 another device changes the report; resolve the reported conflict before continuing.
+
+### Starting answers and readings
+
+Verify editable defaults on each new report. SEG.02, .03, .04 and .06 start OK, SEG.05 and
+MAN.03 start N/A. MAN.02 starts N/A only for known AC-only equipment. On MAN.16–19, N/A suggests
+“Não realizado”. Focus removes an untouched suggestion. Android requires a half-second hold
+on an inactive observation. Adding an observation explicitly opens the editor directly.
+Mixed or unrecognized connector labels such as “AC + DC” leave MAN.02 unanswered.
+
+Select MAN.04–10, .13, .14 or .16–20 to enter a reading alongside its first photograph.
+Spread two fingers and drag with one finger, or use the desktop wheel and drag. Magnification
+persists while typing and resets on reopening. **Guardar** applies the reading and **Cancelar**
+discards it. Tap outside the keyboard to dismiss it. The separate attachment viewer works as below.
 
 ## Photographs, videos and editing
 
@@ -173,8 +187,10 @@ mandatory; closure follows the saved checklist and validates references that are
 ## Reuse another charger's work
 
 **Copiar QVE de outro carregador…** copies the QVE group, including its optional general
-observations. **Copiar Medições de outro carregador…** copies only **MAN.04–MAN.10**; MAN.23/MAN.24 and the
-other maintenance answers are preserved.
+observations. **Copiar Medições de outro carregador…** copies **MAN.04–MAN.10 and MAN.20**.
+The app recalculates earth resistance assessment with the destination MAN.11. Other maintenance
+answers stay in place. Nearby numbers with the same station prefix come first. Check the source
+and the listed codes before choosing **Copiar**. Incompatible groups leave the destination intact.
 
 Choose another charger/report in the same contract and confirm applicability. Cached source answers
 are preferred; missing source evidence may need downloading. Both operations copy answers,
@@ -189,16 +205,33 @@ group is conserved. The pending copy is not a durable queue across an applicatio
 
 On Windows, closing the window keeps Lem in the notification area. Open the icon or
 launch the shortcut to restore the same session. Choose **Sair** from the icon to quit.
-On Android, an evidence download started in the app continues after Home. With
-notifications enabled, tapping the transfer notification brings the app back.
+On Android, an active transfer can continue after Home. With notifications enabled,
+tapping the transfer notification brings the app back. If Android interrupted the transfer
+service, returning to Lem lets the app request it again while work is still in progress.
 While signed in and in the background, the client refreshes accessible contracts,
 the selected contract's chargers and the PCVE database. Android schedules these
 checks when a network is available. If the OS ends the process, reopen Lem and
 request any missing originals again.
 
-Use manual synchronization when ready to send deferred evidence. A lost network acknowledgement is
-retried using the report's durable revision/fingerprint data; do not recreate or delete the report
-just because a request failed.
+Use manual synchronization when ready to send deferred evidence. If the connection drops after
+you save, keep the same report. Lem checks which revision the server accepted before sending
+your newer edits. If the connection drops again, those edits stay pending on the device.
+Other reports can go through while a large attachment waits for another attempt. If your
+session expires, sign in again to the same account on the same server and synchronize.
+After a restart, reopen Lem. You can tap **Sincronizar** while Lem checks your saved
+session. Keep the app open during this check. If you edit a held draft again before the
+check finishes, tap **Sincronizar** again when the new edits are ready to send.
+If Lem reports an incomplete local attachment,
+keep the draft and restore the original file or replace the attachment before retrying.
+If a conflict copy fails the photo check, keep the original draft, free space outside Lem
+and create a fresh copy with all its photos before opening the server version.
+If another administrator session cancelled a correction while you were opening it, reopen
+the original report and start the correction again.
+
+If another device replaces a photo while you are removing it, review the server copy before
+resolving the conflict. Your pending edits stay on the device. When uploading a report closed
+offline on an older form, let the original technician finish synchronizing before changing
+ownership or removing that technician from the crew.
 
 Use the arrows beside **Retirar** to reorder visits in the planner. Open **Informação do ID** on a visit to expand its details. If a PCVE is temporarily withdrawn from its contract, **Recuperar rascunho local** in the order
 opens the draft kept on the device. Once the administrator restores the membership, synchronize
@@ -232,11 +265,16 @@ including before synchronization. Otherwise the app uses the server, requiring a
 access and a synchronized report. Exporting does not upload or acknowledge pending work. A ZIP
 includes the PDF, report JSON and original photos/videos; it preserves the selected issuer/style.
 
+In the PDF, look for the source station above each group of copied readings, even if its
+questions have moved. In **ANT - Registos anteriores**, an implicit instantaneous setting
+still reads **Instantâneo**. The PDF identifies a retired signature as **Assinatura histórica**.
+
 Evidence downloads run up to four requests at once. Transient network/server failures retry up to
 three times; updated servers support resuming the current original from its received byte offset.
 A permanently failed item does not discard the remaining queue. Completed files remain available;
-repeating **Descarregar evidências** requests only missing files. Cancellation/app exit does not
-retain an unfinished file's partial bytes. Server ZIP failures retry the whole archive, while keeping
+repeating **Descarregar evidências** requests missing files and files whose size differs
+from the recorded size. Cancelling or exiting the app discards any unfinished download.
+Server ZIP failures retry the whole archive, while keeping
 the chosen destination unchanged until reception finishes.
 
 Downloading report A does not block editing, copying or deleting a draft in report B. Actions that
@@ -288,6 +326,13 @@ presentation before exporting offline. Answers, ownership, closure and report re
 Saving settings applies the server's confirmation immediately. Online export checks the current
 contract format before rendering. Selecting an issuer in the list still requires **Guardar formato
 dos reports**; an explicit notice identifies unsaved choices.
+
+Retired questions appear in **ANT - Registos anteriores**. Their answers and evidence are
+read-only and excluded from progress. Display codes can differ from permanent keys in ZIP paths.
+For a synchronized closed report, a Windows/Linux administrator can open **Opções** →
+**Histórico de revisões…** online. Export a PDF or ZIP, compare any two versions from **De**
+to **Para**, or confirm **Restaurar…** to append a revision with the selected saved form.
+Intervening revisions remain available. A later correction uses current rules.
 
 On Windows/Linux desktop, an administrator can use **Corrigir report fechado…** on a synchronized
 closed report. The server copies the existing evidence into the working draft. You can edit answers

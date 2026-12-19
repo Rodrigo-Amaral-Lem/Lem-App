@@ -94,6 +94,20 @@ int main(int argc, char **argv) {
                 const QByteArray status = presentationFailure == 1 ? "404 Not Found" :
                                           presentationFailure == 2 ? "403 Forbidden" : "200 OK";
                 response="HTTP/1.1 "+status+"\r\nContent-Length: "+QByteArray::number(payload.size())+"\r\n\r\n"+payload;
+            } else if (name == "/api/reports/legacy/photos/unknown") {
+                // Older catalogues may have neither a size nor a digest. After the
+                // disconnect a cache supplies only the prefix on a full GET.
+                payload = original.left(offset);
+                if (n == 1) {
+                    response = "HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(original.size()) + "\r\n\r\n" + payload;
+                } else if (n == 2) {
+                    response = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-" +
+                               QByteArray::number(offset - 1) + "/" + QByteArray::number(original.size()) +
+                               "\r\nContent-Length: " + QByteArray::number(payload.size()) + "\r\n\r\n" + payload;
+                } else {
+                    payload = original;
+                    response = "HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(payload.size()) + "\r\n\r\n" + payload;
+                }
             } else if (name.startsWith("/api/reports/batch/photos/")) {
                 if (name.endsWith("/photo-0") && !batchRecovered) {
                     payload="{\"detail\":\"missing original for test\"}";
@@ -169,6 +183,19 @@ int main(int argc, char **argv) {
         if (name=="/denied") CHECK(requests[name]==1 && code==403);
         if (name=="/persistent") CHECK(requests[name]==4 && code==503);
     }
+    LemReviewTest::report(client, "legacy", {QJsonObject{{"id", "unknown"}, {"mime", "image/png"}, {"uploaded", true}}});
+    client.downloadReportPhotos();
+    CHECK(until([&] { return !client.downloadingPhotos(); }));
+    CHECK(requests["/api/reports/legacy/photos/unknown"] == 2);
+    CHECK(client.photoDownloadSummary()["missing"].toInt() == 1);
+    client.downloadReportPhotos();
+    CHECK(until([&] { return !client.downloadingPhotos(); }));
+    CHECK(requests["/api/reports/legacy/photos/unknown"] == 3);
+    const auto recovered = client.current()["photos"].toList().first().toMap();
+    QFile evidence(QUrl(recovered["path"].toString()).toLocalFile());
+    CHECK(evidence.open(QIODevice::ReadOnly) && evidence.readAll() == original);
+    evidence.close();
+
     QJsonArray photos;
     for (int i=0;i<9;++i) photos.append(QJsonObject{{"id","photo-"+QString::number(i)}, {"checkpoint","EST.01"},
         {"mime","image/png"},{"digest",digest},{"size",double(original.size())},{"uploaded",true}});

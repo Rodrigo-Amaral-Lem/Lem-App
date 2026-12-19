@@ -22,23 +22,31 @@ import android.util.Log;
 public final class TransferService extends Service {
     private static final String CHANNEL = "lem-transfers";
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static boolean wanted;
+    private static final TransferFlow transfers = new TransferFlow();
     private static TransferService promoted;
     private PowerManager.WakeLock wakeLock;
-    private Notification pendingNotification;
+    private Notification transferNotification;
+    private boolean awaitingNotificationPermission;
 
     public static void permissionChanged() {
         main.post(() -> {
-            // Android can discard a foreground notification posted before the
-            // user grants permission during the first download. Publish it again
-            // when the permission dialog returns to the running activity.
+            // Qt calls this whenever the activity returns with an active transfer.
+            // Android may have refused or timed out the previous service.
+            transfers.ensureStarted(promoted != null);
             TransferService service = promoted;
-            if (wanted && service != null && service.pendingNotification != null &&
+            if (service == null || !transfers.needed()) return;
+            // Battery restrictions can demote a live service after Home without
+            // calling onDestroy. Only request promotion again on a visible return.
+            // The manifest declares dataSync, so an active service has a type.
+            boolean foreground = Build.VERSION.SDK_INT < 29 || service.getForegroundServiceType() != 0;
+            boolean permissionGranted = service.awaitingNotificationPermission &&
                 service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                    == PackageManager.PERMISSION_GRANTED) {
-                service.startForeground(2702, service.pendingNotification);
-                service.pendingNotification = null;
+                    == PackageManager.PERMISSION_GRANTED;
+            if (transfers.needsPromotion(foreground, permissionGranted)) {
+                if (!service.promote(service.transferNotification)) return;
+                if (permissionGranted) service.awaitingNotificationPermission = false;
             }
+            service.ensureWakeLock();
         });
     }
 
@@ -61,21 +69,42 @@ public final class TransferService extends Service {
 
     public static void setNeeded(Context context, boolean needed) {
         main.post(() -> {
-            wanted = needed;
             if (needed) {
-                try {
-                    context.startForegroundService(new Intent(context, TransferService.class));
-                } catch (IllegalStateException | SecurityException e) {
-                    // The activity can lose visibility before Android handles the start.
-                    Log.w("Lem", "Android não autorizou o serviço de transferência.", e);
+                // A long transfer can outlive the activity that requested it.
+                Context application = context.getApplicationContext();
+                transfers.enable(() -> {
+                    try {
+                        return application.startForegroundService(
+                            new Intent(application, TransferService.class)) != null;
+                    } catch (IllegalStateException | SecurityException error) {
+                        Log.w("Lem", "Android não autorizou o serviço de transferência.", error);
+                        return false;
+                    }
+                });
+                transfers.ensureStarted(promoted != null);
+            } else {
+                transfers.disable();
+                if (promoted != null) {
+                    promoted.stopSelf();
+                    promoted = null;
                 }
-            } else if (promoted != null) {
-                promoted.stopSelf();
             }
         });
     }
 
+    private boolean promote(Notification notice) {
+        try {
+            startForeground(2702, notice);
+            return true;
+        } catch (IllegalStateException | SecurityException error) {
+            // Visibility can change between requesting and promoting the service.
+            Log.w("Lem", "Android não autorizou o serviço de transferência.", error);
+            return false;
+        }
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        transfers.startDelivered();
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL, "Sincronização", NotificationManager.IMPORTANCE_LOW));
         Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -88,26 +117,43 @@ public final class TransferService extends Service {
         if (Build.VERSION.SDK_INT >= 31)
             notification.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         // Always promote a pending start, even if its request has already completed.
-        Notification notice = notification.build();
-        pendingNotification = Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ? notice : null;
-        startForeground(2702, notice);
-        promoted = this;
-        if (wanted) {
-            if (wakeLock == null) {
-                wakeLock = getSystemService(PowerManager.class).newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK, "Lem:transfer");
-                wakeLock.setReferenceCounted(false);
-            }
-            wakeLock.acquire(30 * 60 * 1000L);
+        transferNotification = notification.build();
+        awaitingNotificationPermission = Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+        if (!promote(transferNotification)) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        if (transfers.needed()) {
+            promoted = this;
+            ensureWakeLock();
         } else {
             stopSelf(startId);
         }
         return START_NOT_STICKY;
     }
 
-    @Override public void onTimeout(int startId, int type) { stopSelf(startId); }
+    private void ensureWakeLock() {
+        // A large queue can outlast the lock. Only a new start or a return to
+        // the activity can acquire another bounded interval after it expires.
+        if (!transfers.needsWakeLock(wakeLock != null && wakeLock.isHeld())) return;
+        try {
+            if (wakeLock == null) {
+                wakeLock = getSystemService(PowerManager.class).newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "Lem:transfer");
+                wakeLock.setReferenceCounted(false);
+            }
+            wakeLock.acquire(30 * 60 * 1000L);
+        } catch (SecurityException error) {
+            // Foreground work can continue without an optional CPU lock.
+            Log.w("Lem", "Android não autorizou o bloqueio de suspensão.", error);
+        }
+    }
+
+    @Override public void onTimeout(int startId, int type) {
+        if (promoted == this) promoted = null;
+        stopSelf(startId);
+    }
 
     @Override public void onDestroy() {
         if (promoted == this) promoted = null;

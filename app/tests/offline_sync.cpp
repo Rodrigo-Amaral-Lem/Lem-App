@@ -27,6 +27,11 @@
 #include <QUuid>
 #include <algorithm>
 #include <functional>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
+#include <cstdlib>
+#endif
 #define CHECK(c)                                                                                   \
     do {                                                                                           \
         if (!(c)) {                                                                                \
@@ -83,7 +88,12 @@ struct LemReviewTest {
             client.m_contracts = QJsonArray{QJsonObject{{"id", target}, {"intervention", job}}};
             CHECK(client.prepareIntervention(target).isEmpty() && client.openReport(target));
             id = client.m_current.value("id").toString();
+            client.answer("SEG.02", "", "");
             client.answer("FIN.03", "", note);
+            CHECK(client.m_current["_defer_photo_sync"].toBool());
+            client.leaveInterventionScope();
+            CHECK(client.m_current.isEmpty());
+            CHECK(!client.m_reports.value(id).toObject().contains("_defer_photo_sync"));
             CHECK(client.logout());
             client.m_user = {{"id", "office"}, {"name", "Office"}, {"role", "admin"}};
             client.loadUser();
@@ -92,6 +102,7 @@ struct LemReviewTest {
             client.m_user = tech;
             client.loadUser();
             CHECK(client.prepareIntervention(target) == id && client.openReport(target, id));
+            CHECK(client.m_current["payload"].toObject()["answers"].toObject()["SEG.02"].toObject()["value"].toString().isEmpty());
 
             // The order arrived before the first upload. The server accepted
             // the individual draft but the next order refresh never arrived.
@@ -374,6 +385,54 @@ static QString notes(Lem &client, const QString &key) {
     return client.current()["payload"].toMap()["answers"].toMap()[key].toMap()["notes"].toString();
 }
 
+// Crash after a durable local edit, before a pending PUT can return.
+// Skip destructors to force journal replay on the next launch.
+static int interruptPut(Lem &client, const QString &state, int phase) {
+    const auto marker = phase == 1 ? "/accepted" : "/delayed";
+    client.sync();
+    CHECK(until([&] { return QFile::exists(state + marker); }));
+    const auto note = phase == 1 ? QStringLiteral("Ângela / retry") : QStringLiteral("Inspeção / final");
+    client.answer("FIN.03", "", note);
+    CHECK(until([&] { return !client.saving(); }));
+    CHECK(client.syncing() && !client.localSaveError() && notes(client, "FIN.03") == note);
+#ifdef Q_OS_WIN
+    TerminateProcess(GetCurrentProcess(), 70 + phase);
+    return 1;
+#else
+    std::_Exit(70 + phase);
+#endif
+}
+
+static int resumePut(const QString &state, bool again) {
+    Lem client(state + "/device");
+    client.setServer(integrationServer());
+    client.login("admin@lem.pt", "IntegrationPassword123!");
+    CHECK(settled(client) && client.authenticated());
+    client.openReport("", read(state + "/put.json")["id"].toString());
+    CHECK(settled(client) && client.current()["dirty"].toBool());
+    if (again) {
+        CHECK(notes(client, "FIN.03") == QStringLiteral("Ângela / retry"));
+        return interruptPut(client, state, 2);
+    }
+    const auto note = QStringLiteral("Inspeção / final");
+    CHECK(notes(client, "FIN.03") == note);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        client.sync();
+        CHECK(settled(client));
+        CHECK(notes(client, "FIN.03") == note);
+    }
+    const auto race = qEnvironmentVariable("LEM_TEST_PUT_RACE");
+    if (race == "peer" || race == "stale") {
+        CHECK(client.current()["dirty"].toBool() && client.current()["_conflict"].toBool());
+        CHECK(client.current()["revision"].toInt() == 1);
+        return 0;
+    }
+    CHECK(!client.current().contains("_prior_put_digests"));
+    CHECK(!client.current()["dirty"].toBool() && !client.current()["_conflict"].toBool());
+    CHECK(client.current()["revision"].toInt() == 3 && notes(client, "FIN.03") == note);
+    return 0;
+}
+
 static int exerciseDeleteAck(Lem &client, const QString &charger, const QString &source, const QString &state) {
     const auto attach = [&] {
         client.attach("SITE.02", QUrl::fromLocalFile(source));
@@ -415,14 +474,54 @@ static int exerciseDeleteAck(Lem &client, const QString &charger, const QString 
     CHECK(client.current()["status"] == "draft" && notes(client, "FIN.03") == "RACE_DELETE_ACK");
     CHECK(notes(client, "SITE.02") == "A edits another answer");
 
+    // B replaces a photo between A's GET and DELETE. A removes either a
+    // never-uploaded attachment or the very photo that B replaced.
+    for (bool samePhoto : {false, true}) {
+        client.openReport(charger);
+        client.answer("FIN.03", "", samePhoto ? "RACE_REPLACED_ACK" : "RACE_EVIDENCE_ACK");
+        const auto originalId = attach();
+        CHECK(sync() && !client.current()["dirty"].toBool());
+        const auto evidenceBase = client.current()["revision"];
+        const auto pendingId = samePhoto ? originalId : attach();
+        client.removePhoto(pendingId);
+        CHECK(sync() && client.current()["dirty"].toBool());
+        const auto offlineNote = QStringLiteral("Revisão Ângela / pending inspection");
+        client.answer("FIN.03", "", offlineNote);
+        CHECK(sync());
+        qInfo() << "Concurrent replacement, same photo:" << samePhoto
+                << client.current()["_conflict"] << client.current()["revision"];
+        CHECK(client.current()["_conflict"].toBool() && client.current()["revision"] == evidenceBase);
+        CHECK(client.current()["deleted_photos"].toList().contains(pendingId));
+        const auto retained = client.current()["photos"].toList();
+        if (samePhoto)
+            CHECK(retained.isEmpty());
+        else
+            CHECK(retained.size() == 1 && retained.first().toMap()["id"] == originalId);
+        CHECK(notes(client, "FIN.03") == offlineNote);
+    }
+
     client.openReport(charger);
     client.answer("FIN.03", "", "DROP_UPLOAD_ACK");
     const auto lostUpload = attach();
     CHECK(sync() && client.current()["dirty"].toBool());
     CHECK(!client.current()["photos"].toList().first().toMap()["uploaded"].toBool());
     client.removePhoto(lostUpload);
-    CHECK(sync() && !client.current()["dirty"].toBool());
+    const auto deleteBase = client.current()["revision"].toInt();
+    client.sync();
+    // Another report's pending conflict can be checked first. Wait for this
+    // attachment's DELETE before editing, regardless of report UUID order.
+    CHECK(until([&] { return client.current()["_inflight_delete_id"].toString() == lostUpload; }));
+    const auto pendingNote = QStringLiteral("Inspeção Ângela / pending edit");
+    client.answer("FIN.03", "", pendingNote);
+    CHECK(write(state + "/edit-during-delete.json", {{"photo_id", lostUpload}}));
+    CHECK(settled(client));
+    // Confirm the real deletion without publishing the newer, deferred edit.
+    CHECK(client.current()["revision"].toInt() == deleteBase + 1);
+    CHECK(client.current()["dirty"].toBool() && !client.current()["_conflict"].toBool());
+    CHECK(!client.current().contains("_inflight_delete_id") && notes(client, "FIN.03") == pendingNote);
     CHECK(client.current()["photos"].toList().isEmpty() && client.current()["deleted_photos"].toList().isEmpty());
+    CHECK(sync() && !client.current()["dirty"].toBool());
+    CHECK(client.current()["revision"].toInt() == deleteBase + 2 && notes(client, "FIN.03") == pendingNote);
 
     client.openReport(charger);
     CHECK(completeAnswers(client, source));
@@ -604,7 +703,7 @@ int main(int argc, char **argv) {
     QDesktopServices::setUrlHandler("file", &exportViewer, "view");
     // These integration fixtures only contact the disposable loopback server.
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.19.1"));
+    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.20.0"));
     app.setOrganizationName("Lem-Offline-Test");
     app.setApplicationName("Lem Offline Test");
     const auto args = app.arguments();
@@ -682,6 +781,7 @@ int main(int argc, char **argv) {
         qInfo() << "PASS followed report and verified original received automatically";
         return 0;
     }
+    if (args.contains("--resume-put")) return resumePut(state, args.contains("--again"));
     if (args.contains("--resume-delete-ack")) return resumeDeleteAck(state);
     QImage image(64, 48, QImage::Format_RGB32);
     image.fill(Qt::darkCyan);
@@ -1138,6 +1238,12 @@ int main(int argc, char **argv) {
     }
     CHECK(!c.chargers().isEmpty());
     const auto charger = c.chargers().first().toMap()["id"].toString();
+    if (args.contains("--crash-put")) {
+        c.openReport(charger);
+        c.answer("FIN.03", "", "Pending PUT");
+        CHECK(write(state + "/put.json", {{"id", c.current()["id"].toString()}}));
+        return interruptPut(c, state, 1);
+    }
     if (args.contains("--delete-ack")) return exerciseDeleteAck(c, charger, source, state);
     c.openReport(charger);
     const auto frozenTests = c.current()["template"].toMap()["load_test_connectors"].toList();
@@ -1264,16 +1370,29 @@ int main(int argc, char **argv) {
     const auto retryId = c.current()["id"].toString();
     c.answer("FIN.03", "", "LOSE_ACK");
     c.sync();
-    QTimer::singleShot(100, &app, [&] { c.answer("FIN.03", "", "NEWER"); });
+    const auto newerNote = QStringLiteral("Medição Âncora / NEWER");
+    QTimer::singleShot(100, &app, [&] { c.answer("FIN.03", "", newerNote); });
     CHECK(settled(c));
     CHECK(c.current()["dirty"].toBool());
     c.sync();
     CHECK(settled(c));
+    // GET confirmed revision 1. The next PUT failed before saving revision 2.
+    CHECK(c.current()["dirty"].toBool() && !c.current()["_conflict"].toBool());
+    CHECK(c.current()["revision"].toInt() == 1 && notes(c, "FIN.03") == newerNote);
+    c.sync();
+    CHECK(settled(c));
     if (c.current()["dirty"].toBool()) qCritical() << "Retry status:" << c.message() << c.syncState();
     CHECK(!c.current()["dirty"].toBool());
-    CHECK(c.current()["payload"].toMap()["answers"].toMap()["FIN.03"].toMap()["notes"] == "NEWER");
-    // No manual sync: the idle queue drains while the app remains open.
+    CHECK(c.current()["revision"].toInt() == 2 && notes(c, "FIN.03") == newerNote);
+    // Neither the old eight-second typing timer nor a pending retry may send
+    // the edit before the technician leaves this report.
+    const int beforeTyping = c.current()["revision"].toInt();
     c.answer("FIN.03", "", "AUTO");
+    QElapsedTimer typingIdle;
+    typingIdle.start();
+    CHECK(until([&] { return typingIdle.elapsed() > 9000; }, 11000));
+    CHECK(c.current()["revision"].toInt() == beforeTyping && c.current()["dirty"].toBool());
+    c.reportSyncBoundary();
     CHECK(until([&] { return !c.current()["dirty"].toBool() && !c.syncing(); }, 15000));
     c.sync();
     CHECK(!c.syncing());
@@ -1303,15 +1422,18 @@ int main(int argc, char **argv) {
     c.sync();
     CHECK(settled(c));
     CHECK(!c.current()["dirty"].toBool());
-    // Attachments stay local across idle/resume schedules until a group boundary.
+    // Edits and attachments stay local across idle/resume until leaving a report.
     c.openReport(charger);
     const auto batchId = c.current()["id"].toString();
+    CHECK(until([&] { return !c.current()["dirty"].toBool() && !c.syncing(); }, 15000));
+    const int creationRevision = c.current()["revision"].toInt();
+    CHECK(creationRevision > 0);
     c.attach("SITE.02", QUrl::fromLocalFile(source));
     CHECK(c.current()["_defer_photo_sync"].toBool());
     QElapsedTimer idle;
     idle.start();
     CHECK(until([&] { return idle.elapsed() > 9000; }, 10000));
-    CHECK(c.current()["revision"].toInt() == 0 && !c.syncing());
+    CHECK(c.current()["revision"].toInt() == creationRevision && !c.syncing());
     CHECK(!c.current()["photos"].toList()[0].toMap()["uploaded"].toBool());
     c.reportSyncBoundary();
     CHECK(until([&] { return c.syncing(); }, 4000));
@@ -1777,10 +1899,12 @@ int main(int argc, char **argv) {
     CHECK(administrator.current()["correction"].toMap()["source_id"] == sharedId);
     CHECK(administrator.current()["photos"].toList().size() == originalPhotoCount);
     CHECK(administrator.photoDownloadSummary()["missing"].toInt() == originalPhotoCount);
-    // Saving only the dates must reach the private draft without another edit,
-    // navigation or manual sync. The technician's closed report stays intact.
+    // Leaving after a date-only edit sends the private draft. The technician's
+    // original closed report stays intact.
     const int initialRevision = administrator.current()["revision"].toInt();
     CHECK(administrator.setCorrectionTimes("2026-10-01T09:00:00+01:00", "2026-10-01T11:30:12+01:00"));
+    CHECK(administrator.current()["_defer_photo_sync"].toBool());
+    administrator.reportSyncBoundary();
     CHECK(until([&] { return !administrator.current()["dirty"].toBool() && !administrator.syncing(); }, 15000));
     CHECK(administrator.current()["revision"].toInt() == initialRevision + 1);
     CHECK(administrator.current()["status"] == "draft");
@@ -1949,7 +2073,7 @@ int main(int argc, char **argv) {
     qInfo()<<"PASS: desktop correction clones originals, recovers its lost commit ACK after contract restoration, restores technician ownership and preserves other devices' unsent work";
 
     qInfo()
-        << "PASS: ownership transfer/offline revocation; revision conflict; protected server preview; independent photo/report copy; backup guards; operation stages/context/progress; local/remote/closed deletion and stale-copy cleanup; deferred group photo batches; bulk/cancel/retry/pin/photos; nonblocking edit/attach/remove; latest local changes survive ACK; lost ACK recovery; automatic idle sync; lazy photos and cached reopen";
+        << "PASS: ownership transfer/offline revocation; revision conflict; protected server preview; independent photo/report copy; backup guards; operation stages/context/progress; local/remote/closed deletion and stale-copy cleanup; deferred report uploads; bulk/cancel/retry/pin/photos; nonblocking edit/attach/remove; latest local changes survive ACK; lost ACK recovery; sync on exit; lazy photos and cached reopen";
     return 0;
 }
 

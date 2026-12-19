@@ -69,6 +69,27 @@ after a successful authenticated catalogue request, then the client checks for v
 and resumes pending synchronization. A failed connection leaves the token pending for retry.
 HTTP 401 or 426, explicit logout and switching servers clear the saved credential while preserving
 report files. Session validity and expiration are enforced by the server.
+If another request ends the session while a report response is in flight, the queue keeps
+acknowledged progress and pauses before the next request. After a temporary network failure,
+the next batch in the same session starts with the eligible report after the interrupted one
+and wraps around. Other reports can still sync when one attachment keeps timing out.
+
+On Android, a transfer started while the app is visible requests a foreground service.
+When the user taps Sync during a catalogue refresh, the service stays active across
+the delay before the queued upload. When Lem reopens with an interrupted upload,
+protection starts during saved-session validation. A held draft alone waits for
+the technician to tap Sync or leave the report. Uploads and scheduled jobs require
+successful authentication. Automatic retry timers alone leave the service idle.
+If Android refuses the start or times out the service, returning to Lem requests it again
+while the queue is active. Only one start can be pending. Battery restrictions can also
+remove foreground status without destroying the service. When the user returns with
+work still pending, Lem checks the service type and requests foreground status again
+if needed. Returning can also reacquire an expired 30-minute CPU wake lock. An active
+lock keeps its original deadline. If Android refuses the lock, the transfer can still
+run while the CPU is awake.
+Android's persistent work-order job checks the inbox. A stopped poll or one from a
+signed-out session discards a pending notification before posting and acknowledging it.
+Report uploads need the Qt controller to be running.
 
 | File | Purpose |
 | --- | --- |
@@ -116,9 +137,43 @@ The queue is derived from report state, not a separate queue database. Important
 
 - `revision` is the last known server revision. `_edit_seq` tracks local mutation order; they are
   not interchangeable.
-- Idle sending is normally scheduled after 8 seconds. Evidence is deferred until a group/report
-  boundary, explicit synchronization or closure. A boundary schedules eligible work after 1.5
-  seconds.
+- Creation queues immediate synchronization. The local journal persists `_defer_photo_sync` for
+  subsequent report edits, including answers, copies, correction times and attachments. Pauses
+  and section changes leave the hold in place. Leaving the report, including switching intervention
+  or contract, releases pending work. Manual synchronization can send held work. Closure clears
+  the hold and preserves the evidence-first completion sequence.
+- A manual request queued during saved-session validation, a catalogue refresh or another
+  operation records the owned, held report IDs and edit sequences in memory. When the
+  queue runs, it releases only unchanged holds. A manual request bypasses any earlier
+  automatic retry delay.
+  Signing out, invalidating the session or loading another user discards that request.
+- If the protected session record is unavailable at startup, foreground entry and
+  manual synchronization retry the read. The account, server, authentication mode
+  and token digest must match. Server validation still precedes report transfers.
+- When leaving an eligible edited report, Android requests transfer protection
+  during the short delay before upload. A queued manual request also signals the
+  service during a local import and keeps it through the receive pass. A long
+  automatic retry delay alone does not keep the CPU awake.
+- A network change can arrive before the previous socket reports failure. The
+  client remembers that change for the current request and schedules a short
+  retry after a transport failure. A new route can also shorten a pending
+  transport retry. HTTP errors keep their automatic retry deadline.
+- Before cropping or rotating a cached photo, the editor checks completeness and any
+  recorded size and SHA-256 digest. It decodes the verified bytes with EXIF orientation.
+  An incomplete source leaves the original attachment and deletion queue intact.
+- For a new attachment, the client counts and hashes bytes as the multipart request
+  reads them, restarting the calculation on rewind. It checks the ID, byte count and
+  SHA-256 receipt before marking the attachment uploaded. A mismatch keeps it pending.
+- Android camera results wait for the owner of the cached draft. The attachment ID uses the
+  report UUID, unique temporary capture name and content hash. After a restart, a repeated
+  result can reuse a matching verified local file or server receipt. An intact replay
+  can restore a missing private copy or an exact prefix before upload. A different file
+  is left untouched. A separate capture of the same bytes has its own identity.
+  The system picker stages the selected image or video in a temporary file before
+  replacing the capture file. An interrupted copy cannot override a new selection.
+- Projection and copying use permanent question keys. Read-only ANT rows retain historical media
+  but never affect active validation. Desktop comparison results stay in memory. Restore requires
+  a fresh server revision and refreshes the current record after acceptance.
 - Transient failure backs off from 30 seconds up to 600 seconds. A cached catalogue normally
   refreshes after 15 minutes.
 - A locally closed report is uploaded as a draft until its evidence is reconciled; closure is sent
@@ -130,11 +185,24 @@ The queue is derived from report state, not a separate queue database. Important
   server status/owner. Opening another owner's clean cached report checks the server again.
 - Dirty reports are retained for conflict handling rather than replaced by a background download.
 - Before a PUT, a durable in-flight fingerprint allows recognition of an accepted request whose
-  acknowledgement was lost.
+  acknowledgement was lost. Keep up to eight earlier payload digests for the same expected
+  revision. A delayed PUT can commit between a restart GET and the next PUT. On a matching
+  revision rejection, read once more and verify the accepted payload before sending newer edits.
+  An incomplete response leaves the journal pending. Clear earlier digests on revision change
+  or completion.
+- Check the stored length of a queued attachment, when available, before streaming it. Validate
+  the PNG end checksum on import while keeping older accepted images readable.
 - `mergeSync()` reads the latest local report and merges acknowledgement facts. An older response
   must not overwrite newer typing or clear a newer edit sequence.
-- Evidence deletion is queued even when a local upload was not acknowledged: the server may already
-  have accepted its bytes.
+- Queue evidence deletion even after a lost upload response. The server may already have the bytes.
+  Before sending DELETE, save whether the server listed the photo in `_inflight_delete_present`.
+  A photo already absent cannot explain a revision increase. Older journals lack this marker.
+- A replacement can also remove the original UUID. Check `last_revision_replaced_photo` when
+  recovering a one-step revision advance. If an older server omits the flag, an unfamiliar
+  attachment UUID requires review. Preserve the queued deletion and newer edits on conflict.
+  A false flag rules out a pending replacement even if both photo IDs and the digest match.
+- Retry opening a correction with the saved request ID. After a conflict, check that ID on the
+  server. Only a confirmed HTTP 410 retires it. The next explicit attempt can then use a new ID.
 
 Capture report/evidence IDs before asynchronous work, then re-read the latest state when applying
 results. Do not assume the page, account, selected report or answer value is unchanged.
@@ -185,8 +253,10 @@ one recheck. The normal handling for ownership and revision conflicts still appl
 ## Copying and signatures
 
 An independent report backup remaps signature references to its new evidence IDs, preserving the
-signer, timestamp and image bytes. An invalid/missing source signature reference blocks that backup
-rather than marking an incomplete copy as safe for discarding the original.
+signer, timestamp and image bytes. An invalid or missing source signature reference blocks the copy.
+When creating the copy and again before opening the server version, a worker checks file sizes
+and recorded digests where available. It compares all original and copied SHA-256 values,
+including duplicate counts, because the new IDs and server ordering can differ.
 This includes `legacy_signatures`: their old question keys can point to evidence migrated into
 ANT, so validate the referenced PNG rather than requiring a current-question checkpoint match.
 Independent copies remove the source UUID's `frozen_upload` transfer marker before migration.
@@ -224,7 +294,8 @@ pending work. The ZIP includes sanitized public JSON and hashes originals while 
 local paths and synchronization internals. Desktop output is atomic. Android stages the archive
 before copying to the selected content URI. Missing local evidence selects the existing server
 fallback for synchronized reports. Network PDF/ZIP output is staged on disk and copied in bounded
-blocks, avoiding a report-sized response buffer; regenerated archives restart on retry.
+blocks. Regenerated archives restart on retry. Only a requested range with a saved digest
+can resume a transfer. A partial response to a full GET never replaces the destination.
 
 Administrator correction starts with a server-cloned draft and preserves the source until the
 commit acknowledgement. `correction` records source/editor/state; ordinary edit controls apply

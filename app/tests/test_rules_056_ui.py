@@ -23,7 +23,8 @@ def checks():
     js('qveCopyDialog.accept()');assert measurement_copy_calls==['other-report']
     values['copyingGroup']='MAN';lem.changed.emit();QTest.qWait(20)
     assert not find_visual(w.contentItem(),'checkpoint_MAN.04').property('enabled')
-    assert find_visual(w.contentItem(),'checkpoint_MAN.20').property('enabled')
+    assert not find_visual(w.contentItem(),'checkpoint_MAN.20').property('enabled')
+    assert find_visual(w.contentItem(),'checkpoint_MAN.19').property('enabled')
     js('selectSection(3)');QTest.qWait(20)
     assert find_visual(w.contentItem(),'checkpoint_EST.01').property('enabled')
     js('selectSection(2)');QTest.qWait(20)

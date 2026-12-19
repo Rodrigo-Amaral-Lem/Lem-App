@@ -4,6 +4,7 @@
 #pragma once
 #include <QByteArray>
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QImageReader>
 #include <QtEndian>
@@ -36,30 +37,53 @@ inline bool completeJpeg(QByteArrayView bytes) {
     return false;
 }
 
-inline bool completePng(QByteArrayView bytes) {
+inline bool completePng(QByteArrayView bytes, bool checkEndChecksum = true) {
     qsizetype offset = 8; // The reader has already identified the PNG signature.
     while (offset + 12 <= bytes.size()) {
         const auto length = qFromBigEndian<quint32>(bytes.data() + offset);
         if (length > quint64(bytes.size() - offset - 12)) return false;
-        if (bytes.sliced(offset + 4, 4) == "IEND") return length == 0;
+        if (bytes.sliced(offset + 4, 4) == "IEND") {
+            // An empty IEND has a fixed CRC. Qt can still decode all the
+            // pixels when this last part of the transfer is damaged.
+            constexpr quint32 endChecksum = 0xae426082;
+            return length == 0 && (!checkEndChecksum ||
+                qFromBigEndian<quint32>(bytes.data() + offset + 8) == endChecksum);
+        }
         offset += qsizetype(length) + 12;
     }
     return false;
 }
 
-// Older profiles may already contain a truncated original that Qt can partially decode.
-inline bool readableStoredPhoto(const QString &path, const QString &mime) {
+enum class PhotoUse { Review, Edit };
+
+// Decode the same bytes we verified. Qt can recover a preview from a partial
+// transfer, but saving that preview would replace the original evidence.
+inline QImage readStoredPhoto(const QString &path, const QString &mime, PhotoUse use,
+                              qint64 expectedSize = 0, const QString &digest = {}) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > 20 * 1024 * 1024) return false;
-    QByteArray bytes = file.readAll();
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    constexpr qint64 limit = 20 * 1024 * 1024;
+    const auto length = file.size();
+    if (length <= 0 || length > limit || (expectedSize > 0 && length != expectedSize)) return {};
+    auto bytes = file.read(length + 1);
+    if (file.error() != QFile::NoError || bytes.size() != length) return {};
+    if (!digest.isEmpty() && QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != digest.toLatin1())
+        return {};
+
     QBuffer input(&bytes);
-    if (!input.open(QIODevice::ReadOnly)) return false;
+    if (!input.open(QIODevice::ReadOnly)) return {};
     QImageReader reader(&input);
+    reader.setAutoTransform(use == PhotoUse::Edit);
     const auto size = reader.size();
-    if (!size.isValid() || qint64(size.width()) * size.height() > 40000000) return false;
-    if (mime == "image/jpeg" && (reader.format() != "jpeg" || !completeJpeg(bytes))) return false;
-    if (mime == "image/png" && (reader.format() != "png" || !completePng(bytes))) return false;
-    return !reader.read().isNull();
+    if (!size.isValid() || qint64(size.width()) * size.height() > 40000000) return {};
+    if (mime == "image/jpeg" && (reader.format() != "jpeg" || !completeJpeg(bytes))) return {};
+    // Keep previously accepted PNGs readable in historical reports.
+    if (mime == "image/png" && (reader.format() != "png" || !completePng(bytes, use == PhotoUse::Edit))) return {};
+    return reader.read();
+}
+
+inline bool readableStoredPhoto(const QString &path, const QString &mime) {
+    return !readStoredPhoto(path, mime, PhotoUse::Review).isNull();
 }
 
 // Read ISO BMFF movie duration before attachment, also while offline. Do not trust

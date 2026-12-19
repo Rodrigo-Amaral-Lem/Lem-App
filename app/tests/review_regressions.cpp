@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QJsonDocument>
 #include <QImage>
@@ -198,6 +199,10 @@ struct LemReviewTest {
         const auto removed = photos[queued ? 1 : 0].toObject();
         const auto removedId = removed["id"].toString();
         const auto cached = QUrl(removed["path"].toString()).toLocalFile();
+        QFile original(source.toLocalFile());
+        if (!original.open(QIODevice::ReadOnly)) return false;
+        const auto hash = QCryptographicHash::hash(original.readAll(), QCryptographicHash::Sha256);
+        const auto digest = QString::fromLatin1(hash.toHex());
         QStringList uploaded;
         QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
             auto socket = server.nextPendingConnection();
@@ -217,7 +222,7 @@ struct LemReviewTest {
                 // The HTTP body has arrived, but the QFile remains open until the reply.
                 if (remove && uploaded.size() == 1) client.removePhoto(removedId);
                 const auto body = fail ? QByteArray("temporarily unavailable") :
-                    QJsonDocument(QJsonObject{{"id", id}, {"digest", "acknowledged"}}).toJson(QJsonDocument::Compact);
+                    QJsonDocument(QJsonObject{{"id", id}, {"digest", digest}}).toJson(QJsonDocument::Compact);
                 socket->write((fail ? QByteArray("HTTP/1.1 503 Unavailable") : QByteArray("HTTP/1.1 200 OK")) +
                     "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
                 socket->disconnectFromHost();

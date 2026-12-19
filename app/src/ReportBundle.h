@@ -2,6 +2,7 @@
 #pragma once
 #include "ReportPdf.h"
 #include "ReportNaming.h"
+#include "QuestionIdentity.h"
 #include "SafeStorage.h"
 #include "StationPower.h"
 #include <QBuffer>
@@ -159,7 +160,9 @@ inline bool archive(const QJsonObject &report, QIODevice &output, QString *error
         if (recovery && p["uploaded"].toBool() && !file.exists()) continue;
         if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
             !zip.add(name, file, p["digest"].toString())) {
-            *error = "Não foi possível exportar a evidência " + checkpoint + ". Verifique o ficheiro e o espaço disponível."; return false;
+            const auto code = QuestionIdentity::displayCode(report["template"].toObject(), checkpoint);
+            *error = "Não foi possível exportar a evidência " + code + ". Verifique o ficheiro e o espaço disponível.";
+            return false;
         }
     }
     if (!zip.finish()) { *error = "Não foi possível concluir o ZIP. Verifique o espaço disponível."; return false; }

@@ -101,6 +101,10 @@ class Lem : public QObject {
     QVariantMap contractExport() const { return m_contractExportState.toVariantMap(); }
     QVariantMap passwordReset() const { return m_passwordReset.toVariantMap(); }
     Q_INVOKABLE void beginReportCorrection();
+    Q_INVOKABLE void loadReportRevisions();
+    Q_INVOKABLE void compareReportRevisions(QString reportId, int before, int after);
+    Q_INVOKABLE void restoreReportRevision(QString reportId, int baseRevision, int number);
+    Q_INVOKABLE void exportRevision(QString reportId, int number, QString kind, QUrl target);
     Q_INVOKABLE bool setCorrectionTimes(QString started, QString finished);
     bool saving() const {
         return !m_pendingEdits.isEmpty();
@@ -131,8 +135,18 @@ class Lem : public QObject {
     bool sessionPending() const { return !m_pendingSessionToken.isEmpty(); }
     bool evidenceDownloadActive() const { return downloadingPhotos() || !m_downloads.isEmpty(); }
     bool backgroundTransferActive() const {
+        // Keep the service through the short handoff from catalogue validation
+        // to upload. A retry timer after a transfer failure can run unprotected.
+        const bool queuedUpload = (m_manualSyncRequested || m_resumingUploads) && m_autoSync.isActive();
         return m_syncing || m_refreshing || m_stationCatalogueLoading ||
-               evidenceDownloadActive();
+               evidenceDownloadActive() || queuedUpload;
+    }
+    bool needsTransferService() const {
+        // Protect validation for a visible upload without authorizing report
+        // traffic or scheduled jobs before the session is accepted.
+        if (sessionPending())
+            return m_refreshing && (m_manualSyncRequested || m_resumingUploads);
+        return authenticated() && backgroundTransferActive();
     }
     bool refreshBackgroundCatalogues();
     QVariantMap reportPresentationSave() const { return m_reportPresentationSave.toVariantMap(); }
@@ -347,6 +361,8 @@ class Lem : public QObject {
     void microsoftReturnReceived(const QUrl &url);
     void changed();
     void draftCreated(QString reportId);
+    void revisionsLoaded(QString reportId, QVariantList revisions);
+    void revisionComparisonReady(QString reportId, int before, int after, QVariantMap result, QString error);
     // Frequent progress updates: do not use changed() for every transferred byte.
     void operationChanged();
     void compatibilityChanged();
@@ -401,6 +417,8 @@ class Lem : public QObject {
     void setPresentationSaveState(const QString &cid, const QString &state, const QString &message);
     QJsonObject m_reportPresentationSave;
     void exportPreparedReport(QString kind, QUrl target);
+    bool canReadRevisions() const;
+    void downloadExport(QString path, QString kind, QUrl target);
     static QJsonObject stationIdentity(const QJsonObject &details);
     void applyClosedIdentity(const QJsonObject &report);
     void updateWorkOrderStations(const std::function<void(QJsonObject &)> &update);
@@ -433,6 +451,7 @@ class Lem : public QObject {
     void checkRestoredClientPolicy();
     bool saveLastUser(const QString &sessionDigest = {}) const;
     bool saveSession();
+    void retryStoredSession();
     void clearSession();
     QJsonObject m_clientCompatibility;
     void trackReply(QNetworkReply *reply, QString method, QString path, bool upload);
@@ -445,9 +464,10 @@ class Lem : public QObject {
     bool forgetReport(QString reportId, bool preservePending = false);
     // Local tombstones prevent stale journal replay after permanent deletion.
     QSet<QString> m_deletedReports;
-    bool attachToReport(QString reportId, QString checkpoint, QUrl file);
+    bool attachToReport(QString reportId, QString checkpoint, QUrl file, bool cameraResult = false);
     void removeCachedPhoto(const QJsonObject &photo);
     void checkCameraResult();
+    void consumeCameraResult(const QString &cache);
     void takeCapture(QString key, bool video);
     bool m_cameraPending = false;
     using Failure = std::function<void(int, QString)>;
@@ -554,22 +574,25 @@ class Lem : public QObject {
     }
     void suspendContractSync(QString contractId, QString reason);
     void reconcileContractSync(bool fromManualSync);
-    void syncNext(int index, QString notice = {});
+    void syncNext(int index, QString notice = {}, bool checkingPut = false);
     void syncPhotos(int index, QJsonObject report, int photoIndex);
     static bool validRemoteReport(const QJsonObject &report, const QString &expectedId);
     bool getPhotos(QJsonObject report, const QString &expectedId);
-    void submitAdminReportAction(const QString &id, int revision, QJsonObject times);
+    void submitAdminReportAction(const QString &id, int revision, const QString &action, QJsonObject body);
     QString localPath(QUrl url) const;
     QNetworkAccessManager net;
     QString m_root, m_server = ServerSettings::defaultUrl(), m_message, m_token, m_contract;
     // Startup can show local work while the server decides whether the saved token is valid.
     QString m_pendingSessionToken;
     bool m_sessionPersisted = false;
+    bool m_routeChangedDuringRequest = false;
+    bool m_waitingForRoute = false;
     QTimer m_sessionRetry;
     QString m_localOperationTitle;
     bool m_busy = false, m_syncing = false, m_refreshing = false;
     bool m_interventionRefreshPending = false;
     bool m_catalogueLoading = false, m_manualSync = false, m_manualSyncRequested = false;
+    bool m_resumingUploads = false;
     // Transient retry backoff, separate from durable conflicts in each report JSON.
     int m_retrySeconds = 30;
     qint64 m_retryNotBefore = 0;
@@ -581,6 +604,7 @@ class Lem : public QObject {
     // Validation refusals block only the rejected edit. Other conflicts require
     // explicit resolution or a fresh server check, regardless of local changes.
     QHash<QString, std::optional<qint64>> m_syncConflicts;
+    std::optional<QHash<QString, qint64>> m_restoreSyncHolds;
     QSet<QString> m_downloads;
     QSet<QString> m_manualRestoredCorrections;
     QJsonObject m_catalogueTimes;

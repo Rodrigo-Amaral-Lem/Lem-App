@@ -7,6 +7,11 @@
 #include <QGuiApplication>
 #ifdef Q_OS_ANDROID
 #include <QDesktopServices>
+#include <QInputMethod>
+#include <QPointer>
+#include <QQuickItem>
+#include <QStyleHints>
+#include <QTouchEvent>
 #endif
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -30,6 +35,42 @@
 #endif
 #ifdef Q_OS_ANDROID
 #include "AndroidBackground.h"
+
+// Observe taps on the window, including modal popups, without taking them away
+// from controls. The press that opened the keyboard must not hide it again.
+class KeyboardDismissal : public QObject {
+    bool pending = false;
+    QPointF start;
+    QPointer<QQuickItem> editor;
+
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() == QEvent::TouchBegin) {
+            const auto *touch = static_cast<QTouchEvent *>(event);
+            pending = QGuiApplication::inputMethod()->isVisible() && touch->pointCount() == 1;
+            if (pending) {
+                start = touch->points().first().position();
+                editor = qobject_cast<QQuickItem *>(QGuiApplication::focusObject());
+            }
+        } else if (pending && (event->type() == QEvent::TouchUpdate || event->type() == QEvent::TouchEnd)) {
+            const auto *touch = static_cast<QTouchEvent *>(event);
+            if (touch->pointCount() != 1 ||
+                (touch->points().first().position() - start).manhattanLength() > QGuiApplication::styleHints()->startDragDistance()) {
+                pending = false;
+            } else if (event->type() == QEvent::TouchEnd) {
+                pending = false;
+                // Let the tapped control finish its action. Clear the old focus
+                // so the next tap cannot bypass the observation hold gesture.
+                QTimer::singleShot(0, this, [previous = editor] {
+                    if (previous && previous->hasActiveFocus()) previous->setFocus(false);
+                    QGuiApplication::inputMethod()->hide();
+                });
+            }
+        } else if (event->type() == QEvent::TouchCancel) {
+            pending = false;
+        }
+        return false;
+    }
+};
 #endif
 int main(int argc, char **argv) {
 #ifdef Q_OS_ANDROID
@@ -172,6 +213,8 @@ int main(int argc, char **argv) {
         background.emplace(qobject_cast<QWindow *>(engine.rootObjects().first()), lem, instance->event);
 #elif defined(Q_OS_ANDROID)
     AndroidBackground background(lem);
+    KeyboardDismissal keyboardDismissal;
+    engine.rootObjects().first()->installEventFilter(&keyboardDismissal);
 #endif
     if (engine.rootObjects().first()->property("interfaceRevision").toString() != "bounds032-safearea1") {
         qCritical() << "Interface QML desatualizada: reconfigure e compile num diretório de build novo.";

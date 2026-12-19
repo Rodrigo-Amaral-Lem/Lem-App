@@ -26,13 +26,16 @@ locate fonts, point `QT_QPA_FONTDIR` to the system font directory for that test 
 | Test family | Main checks |
 | --- | --- |
 | `qml-startup` | Real QML startup and seven-group model, using temporary demo storage |
-| `client-persistence`, `storage-migration`, `offline-persistence` | Journals, restart, private paths, delayed order refresh after a draft or closure acknowledgement, and conflict protection |
-| `data-safety-evidence-sync` | Upload order after rotating an unsent image, atomic replacement of an uploaded photograph, retries and recovery |
+| `client-persistence`, `offline-persistence` | Journals, restart, private paths, delayed order refresh after a draft or closure acknowledgement, and conflict protection |
+| `data-safety-evidence-sync` | Upload order, atomic replacement, incorrect digest receipts, progress during repeated timeouts and edits made after queuing Sync during a refresh |
+| `data-safety-storage`, `storage-migration` | Failed checkpoints, truncated and damaged conflict copies, and Windows restart with a locked migration marker |
+| `data-safety-multipart` | Session expiry during draft and photo requests, concurrent 401 responses, account isolation and resumed uploads |
+| `data-safety-migration-sync` | Unsynced v6 notes and photos, lost acknowledgements, newer local edits, closure and conflicts with read-only history |
 | `dev-workflows-qml` | Local request actions, completion counts and visit controls before and after the closure receipt |
 | `local-pdf`, `report-groups` | PDF output, drawing/photo signature references, copy isolation and restart |
 | `server-settings`, `catalogue-notifications`, `report-projection-performance` | Preference migration, notification scope and projection behavior |
 | `network-security`, `evidence-crop-video` | Redirect/reply bounds, paths, cropping and media validation |
-| `download-recovery` | Real loopback interruptions, byte-range resume, old-server fallback, bounded retries, permanent-item batch failure and staged ZIP reception |
+| `download-recovery` | Loopback interruptions, byte-range resume, unsolicited partial replies for legacy photos, old-server fallback, bounded retries, permanent-item batch failure and staged ZIP reception |
 | `windows-background` | Windows tray close during an evidence download, hidden catalogue refresh, shortcut activation and explicit exit |
 | `presentation-save` | Independent settings write/read-back, failed/lost replies, conflicts, local restart and saving during evidence downloads |
 | `contract-export` | Closed-only PDF/ZIP batches, local/server evidence, stale observer drafts, pending closures, duplicate filenames, independent devices, interrupted downloads, scoped cancellation, trash/session guards and password-reset client actions |
@@ -139,6 +142,12 @@ python app/tests/test_offline_sync.py build/tests/Lem-offline-test.exe
 python app/tests/test_client_compatibility.py build/tests/Lem-compatibility-test.exe
 ```
 
+Run the offline runner once per `--crash-put` mode with the same test executable.
+Each run stops the disposable client twice after durable edits and restarts its profile.
+`delayed` and `lost` recover the latest notes after a late save. `incomplete` interrupts
+the verification read. `peer` and `stale` must retain the local draft in conflict.
+Use `--delete-ack` and `--legacy-delete-ack` separately to check interrupted photo removal.
+
 The compatibility runner derives the client version from CMake and sets `LEM_TEST_CLIENT_VERSION`
 for its native harness. Its seven scenarios exercise current login, compatible update notices,
 blocked clients, missing/malformed/wrong-version policy replies and a policy change during login.
@@ -204,6 +213,19 @@ python app/tests/test_windows_standalone.py
 Put CMake and a working compiler/generator on PATH for helper tests that configure small projects. A
 Windows Store Python alias can fail interpreter discovery. `PWSH` /tool overrides used by individual
 tests are described in their source.
+
+## Report entry and history
+
+Run `app/tests/test_report_entry.py` with the report tab fixtures. Check a renumbered reading
+and copy warning, focus, zoom and pan with the keyboard open, rotation, reset, cancel and save.
+Run `test_rules_056_ui.py`, `test_suggested_notes_ui.py`, both report tab layouts and
+`test_report_correction_ui.py`. Check the desktop history filters, stale responses, cancellation
+and restore confirmation. Verify Android shows read-only ANT rows without administrator actions.
+
+Run CTest copy-measurements, measurement-rules, offline-persistence, local-pdf and data-safety
+tests. In the loopback offline sync test, check creation, a pause longer than eight seconds,
+a group switch, report exit and completion. Pending changes must survive a lost response.
+Compare the Qt migration projection with the server suite, including v6/v7 earth photos.
 
 ## Mandatory Android graphical checks
 
@@ -272,11 +294,67 @@ templates and compatibility with a server that omits `station_update`.
 acknowledgement without losing the signature. `data-safety-rotation` checks clockwise pixel
 orientation, four-turn round trips, combined rotation/cropping at every orientation, no-op saving,
 new evidence IDs/deletion tombstones, restart recovery and owner/closed guards.
+Check that a wrong digest or a truncated cached original, including one padded back to
+its expected length, cannot queue a replacement or delete the original.
 `data-safety-rejected-closure` checks durable editing recovery after a rejected offline closure.
 `data-safety-storage` blocks checkpoint open for new drafts and correction-date changes.
 On Windows it also holds a file handle that allows the temporary write and denies atomic
 replacement. The cases check truthful failure, rollback, fresh-controller journal replay,
 retry, and preservation of reports and evidence after a successful reload.
+The camera recovery case replays a result after the journal commit. It checks repair of
+a missing or partial private copy, preservation of unrelated bytes, a read-only observer,
+a confirmed upload and a second capture of the same image.
+`data-safety-multipart` exercises manual sync before and during saved-session validation.
+It checks that a later edit stays held and that expiry, logout and automatic validation
+cannot release a deferred draft.
+It also checks Android transfer protection when a signed-in user taps Sync during
+a catalogue refresh. On a device, delay the catalogue reply, tap Sync, turn off the
+screen and verify that the same foreground service and partial wake lock cover the
+transition to the first upload. Repeat during saved-session validation with an
+interrupted upload, a held draft and an explicit Sync request. Check that
+the app sends no report data before authentication and releases the service when
+the last transfer finishes.
+
+Exercise a temporarily unavailable protected session record at startup. Restore
+it and check foreground entry and manual sync separately. Repeat with a different
+account, server, authentication mode, token digest and after logout. Check that
+only a matching record reaches server validation.
+
+Test both orders of a route change and a socket failure. Include a switch to
+cellular with continuous connectivity and an HTTP 503 followed by a reconnect.
+Only the transport failure should get an early automatic retry. On Android,
+leave a draft with a large photo and immediately lock the screen. Check the
+service and wake lock during the delay, upload and completion. Repeat with Sync
+during a local import. Check the report revision and photo digest on both ends.
+Record whether the phone used a secure lock, physical battery power and a real
+mobile data route. Injected network events and simulated power states cover
+different conditions.
+
+Run the Android lifecycle tests with JDK 21 from the App root. Supply a temporary
+directory in `$out` for the compiled classes. The tests cover interrupted picker copies,
+bounded wake locks and cancellation of a pending work-order notification.
+
+```powershell
+javac -encoding UTF-8 -d $out app/android/src/pt/lem/app/TransferFlow.java app/tests/android/TransferFlowTest.java
+java -cp $out pt.lem.app.TransferFlowTest
+javac -encoding UTF-8 -d $out app/android/src/pt/lem/app/CameraFlow.java app/tests/android/CameraFlowTest.java
+java -cp $out pt.lem.app.CameraFlowTest
+javac -encoding UTF-8 -d $out app/android/src/pt/lem/app/WorkOrderDelivery.java app/tests/android/WorkOrderDeliveryTest.java
+java -cp $out pt.lem.app.WorkOrderDeliveryTest
+```
+
+On a test emulator, install a signed older APK, save a pending edit and photo, then
+upgrade in place with the same signing certificate. Check the note and original bytes.
+Delay an upload acknowledgement, press Home, restart the device and reopen Lem. Verify
+the server revision, attachment IDs and hashes, the pending count and transfer service
+shutdown after recovery.
+
+On a battery-restricted test phone, hold a photo response and check
+`dumpsys activity services pt.lem.app` before Home, in the background and after
+returning to Lem. If Android demotes the running service, verify that it regains
+foreground status on return while the transfer is pending. Check that the existing
+partial wake lock retains its deadline and is released on completion.
+
 `data-safety-migration-sync` uses a loopback HTTP fixture to verify that identical answers cannot
 skip the draft PUT when the form version or historical-upload marker differs. It also checks that
 an already matching form does not cause an unnecessary write.

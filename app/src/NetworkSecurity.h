@@ -79,7 +79,10 @@ struct FileBody {
             checkedHeaders = true;
             if (code == 206) {
                 const auto range = QRegularExpression("^bytes (\\d+)-(\\d+)/(\\d+)$").match(QString::fromLatin1(reply->rawHeader("Content-Range")));
-                invalidRange = !range.hasMatch() || range.captured(1).toLongLong() != requestedOffset ||
+                // Only a digest-backed resume requests a range. A partial reply to
+                // a full GET could otherwise publish a truncated legacy photo or export.
+                invalidRange = requestedOffset == 0 || !range.hasMatch() ||
+                    range.captured(1).toLongLong() != requestedOffset ||
                     range.captured(2).toLongLong() < requestedOffset || range.captured(3).toLongLong() > limit ||
                     range.captured(2).toLongLong() >= range.captured(3).toLongLong();
                 if (invalidRange) { reply->abort(); return; }

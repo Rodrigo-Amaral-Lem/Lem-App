@@ -2,6 +2,8 @@
 // Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 #include "Lem.h"
+#include "SessionStore.h"
+#include <QSettings>
 #include "ReportBundle.h"
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -18,6 +20,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QNetworkProxy>
+#include <QNetworkInformation>
 
 #define CHECK(condition)                                                                           \
     do {                                                                                           \
@@ -83,6 +86,332 @@ bool fillRequiredAnswers(Lem &client, const QJsonObject &draft) {
 }
 
 struct LemReviewTest {
+#ifdef Q_OS_WIN
+    static bool lockedSession(const QString &root) {
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root);
+        QCoreApplication::setOrganizationName("Lem-Test");
+        QCoreApplication::setApplicationName("Lem-Session-Restore");
+        for (const QString mode : {"switch", "logout", "wrong-mode", "wrong-user",
+                                    "wrong-server", "wrong-token", "revoked", "resume", "sync"}) {
+            const auto dir = root + "/" + mode;
+            const auto sealed = dir + "/.session.dat";
+            const auto unavailable = dir + "/unavailable";
+            {
+                Lem first(dir);
+                first.demo();
+                first.m_server = "http://127.0.0.1:1";
+                first.m_token = "test-stored-session";
+                QSettings settings;
+                ServerSettings::save(settings, first.m_server);
+                CHECK(first.saveSession());
+                if (mode.startsWith("wrong-")) {
+                    auto other = QJsonDocument::fromJson(SessionStore::load(dir)).object();
+                    if (mode == "wrong-mode") other["auth_mode"] = first.entraAuth() ? "legacy" : "entra";
+                    if (mode == "wrong-user") other["user_id"] = "different-user";
+                    if (mode == "wrong-server") other["server"] = "http://127.0.0.1:2";
+                    if (mode == "wrong-token") other["token"] = "unmatched";
+                    CHECK(SessionStore::save(dir, QJsonDocument(other).toJson()));
+                }
+            }
+            // Simulate an unavailable store without changing the saved identity.
+            CHECK(QFile::rename(sealed, unavailable));
+            Lem client(dir);
+            CHECK(!client.authenticated() && !client.sessionPending());
+            if (mode == "switch") {
+                client.setServer("http://127.0.0.1:2");
+                client.setServer("http://127.0.0.1:1");
+            }
+            if (mode == "logout")
+                CHECK(client.logout());
+            if (mode == "revoked")
+                CHECK(client.saveLastUser());
+            CHECK(QFile::rename(unavailable, sealed));
+            if (mode == "sync")
+                client.sync();
+            else
+                qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+            const bool recover = mode == "sync" || mode == "resume";
+            CHECK(!client.authenticated() && client.sessionPending() == recover);
+            Lem reopened(dir);
+            CHECK(!reopened.authenticated() && reopened.sessionPending() == recover);
+        }
+        return true;
+    }
+#endif
+
+
+    static bool manualSyncOnRestore(const QString &root) {
+        for (const auto &mode : {"send", "edit", "expired", "logout", "auto", "validating", "overlap", "resume"})
+            CHECK(restoreDeferredPhoto(root + "/" + mode, mode));
+        return true;
+    }
+
+    static bool restoreDeferredPhoto(const QString &root, const QString &mode) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        const auto url = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        const auto note = QStringLiteral("Ligação Âncora / Field inspection");
+        QJsonObject user, draft;
+        QByteArray bytes;
+        {
+            Lem first(root);
+            first.demo();
+            first.m_server = url;
+            first.m_autoSync.stop();
+            user = first.m_user;
+            first.answer("FIN.03", "", note);
+            QImage image(24, 24, QImage::Format_RGB32);
+            image.fill(Qt::cyan);
+            const auto path = root + "/unsent.png";
+            CHECK(image.save(path));
+            first.attach("EST.01", QUrl::fromLocalFile(path));
+            CHECK(await([&] { return !first.attachingFiles(); }));
+            CHECK(first.flushEdits());
+            draft = first.m_current;
+            CHECK(draft["_defer_photo_sync"].toBool());
+            bytes = read(path);
+            CHECK(!bytes.isEmpty());
+            CHECK(first.persist());
+        }
+        Lem restored(root);
+        restored.m_server = url;
+        restored.m_user = user;
+        restored.loadUser();
+        restored.m_pendingSessionToken = "test-restored";
+        const auto id = draft["id"].toString();
+        CHECK(restored.m_reports.value(id).toObject()["_defer_photo_sync"].toBool());
+        const auto photo = draft["photos"].toArray().first().toObject();
+        const auto digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        int checks = 0, saves = 0, uploads = 0;
+        bool unauthorized = false;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET /api/client-compatibility")) {
+                reply(socket, "503 Service Unavailable", {});
+                return;
+            }
+            if (!request.toLower().contains("authorization: bearer test-restored"))
+                unauthorized = true;
+            if (request.startsWith("GET /api/contracts ")) {
+                if (++checks == 1) {
+                    reply(socket, "503 Service Unavailable", {});
+                } else if (checks == 2 && mode == "expired") {
+                    reply(socket, "401 Unauthorized", {});
+                } else {
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]");
+                    socket->disconnectFromHost();
+                }
+            } else if (request.startsWith("GET /api/reports/")) {
+                reply(socket, "200 OK", {{"exists", false}});
+            } else if (request.startsWith("PUT ") && request.contains("/photos/")) {
+                if (request.contains(bytes)) ++uploads;
+                reply(socket, "200 OK", {{"id", photo["id"]}, {"digest", digest}, {"checkpoint", "EST.01"}});
+            } else if (request.startsWith("PUT /api/reports/")) {
+                const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+                if (body["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == note)
+                    ++saves;
+                auto remote = draft;
+                remote["photos"] = QJsonArray{};
+                remote["revision"] = 1;
+                reply(socket, "200 OK", remote);
+            } else {
+                reply(socket, "503 Service Unavailable", {});
+            }
+        });
+        // The saved session is still pending when the technician presses Sync.
+        restored.refresh();
+        CHECK(await([&] { return !restored.m_refreshing && checks == 1; }));
+        CHECK(restored.sessionPending() && !restored.authenticated());
+        CHECK(uploads == 0 && saves == 0);
+        if (mode == "overlap") {
+            // Already signed in, the user requests Sync while a catalogue refresh runs.
+            restored.m_token = std::exchange(restored.m_pendingSessionToken, {});
+            restored.refresh();
+            CHECK(restored.backgroundTransferActive());
+        }
+        if (mode == "resume") {
+            CHECK(restored.releasePhotoSync(id));
+            restored.refresh();
+            CHECK(restored.needsTransferService() && !restored.authenticated());
+        }
+        if (mode == "auto" || mode == "validating")
+            restored.refresh();
+        bool protectedDuringValidation = false;
+        QObject observer;
+        QObject::connect(&restored, &Lem::changed, &observer, [&] {
+            if (restored.sessionPending() && restored.needsTransferService())
+                protectedDuringValidation = true;
+        });
+        if (mode != "auto" && mode != "resume")
+            restored.sync();
+        if (mode == "validating")
+            CHECK(protectedDuringValidation && !restored.authenticated());
+        if (mode == "auto")
+            CHECK(!restored.needsTransferService());
+        CHECK(restored.m_reports.value(id).toObject()["_defer_photo_sync"].toBool() == (mode != "resume"));
+        if (mode == "edit") {
+            restored.m_current = restored.m_reports.value(id).toObject();
+            restored.m_template = restored.m_current["template"].toObject();
+            restored.answer("FIN.03", "", note + " / Mais tarde");
+            CHECK(restored.flushEdits());
+        }
+        if (mode == "logout") {
+            CHECK(restored.logout());
+            restored.m_user = user;
+            restored.loadUser();
+        } else if (mode == "expired") {
+            CHECK(await([&] { return !restored.sessionPending() && !restored.m_refreshing; }));
+            CHECK(!restored.authenticated());
+        } else {
+            CHECK(await([&] { return restored.authenticated() && !restored.m_refreshing; }));
+            if (mode == "overlap" || mode == "resume") {
+                CHECK(restored.m_autoSync.isActive() && !restored.m_syncing);
+                CHECK(restored.backgroundTransferActive());
+            }
+            CHECK(await([&] { return !restored.m_autoSync.isActive() && !restored.m_syncing && !restored.m_refreshing; }));
+        }
+        const auto saved = restored.m_reports.value(id).toObject();
+        const bool sent = mode == "send" || mode == "validating" || mode == "overlap" || mode == "resume";
+        CHECK(!restored.backgroundTransferActive());
+        CHECK(!restored.needsTransferService());
+        qInfo() << mode << "catalogue checks" << checks << "drafts" << saves << "photos" << uploads;
+        CHECK(!restored.m_manualSyncRequested && !unauthorized);
+        CHECK(saves == int(sent) && uploads == int(sent));
+        CHECK(saved["dirty"].toBool() == !sent && saved["_defer_photo_sync"].toBool() == !sent);
+        CHECK(saved["photos"].toArray().first().toObject()["uploaded"].toBool() == sent);
+        CHECK(read(QUrl(photo["path"].toString()).toLocalFile()) == bytes);
+        if (mode == "edit")
+            CHECK(saved["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == note + " / Mais tarde");
+        return true;
+    }
+
+    static bool sessionExpiry(const QString &root) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        for (const auto &stage : {QString("draft-401"), QString("photo-401"), QString("photo"),
+                                  QString("read"), QString("draft")}) {
+            QTcpServer server;
+            CHECK(server.listen(QHostAddress::LocalHost));
+            Lem client(root + "/" + stage);
+            client.demo();
+            client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+            client.m_token = "test-first";
+            const auto account = client.m_user;
+            const auto note = QStringLiteral("Ligação Âncora / first shift");
+            client.answer("FIN.03", "", note);
+            const auto source = root + "/image.png";
+            QImage image(36, 20, QImage::Format_RGB32);
+            image.fill(Qt::cyan);
+            CHECK(image.save(source));
+            for (const auto &key : {"FIN.03", "EST.01"}) {
+                client.attach(key, QUrl::fromLocalFile(source));
+                CHECK(await([&] { return !client.attachingFiles(); }));
+            }
+            const auto id = client.m_current["id"].toString();
+            CHECK(client.releasePhotoSync(id));
+            const auto draft = client.m_current;
+            const auto photos = draft["photos"].toArray();
+            CHECK(photos.size() == 2);
+            const auto original = read(source);
+            const auto digest = QString::fromLatin1(QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex());
+            auto remote = draft;
+            remote["revision"] = 1;
+            remote["photos"] = QJsonArray{};
+            bool created = false;
+            QTcpSocket *pending = nullptr;
+            QJsonObject held;
+            int missingSession = 0;
+            int accepted = 0;
+            bool validUpload = true;
+            readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+                if (request.startsWith("GET /api/work-orders")) {
+                    reply(socket, "401 Unauthorized", {});
+                    return;
+                }
+                if (!request.toLower().contains("authorization: bearer test-")) {
+                    ++missingSession;
+                    reply(socket, "401 Unauthorized", {});
+                    return;
+                }
+                if (request.startsWith("GET ")) {
+                    if (stage == "read" && !pending) {
+                        pending = socket;
+                        held = {{"exists", false}};
+                    } else
+                        reply(socket, "200 OK", created ? remote : QJsonObject{{"exists", false}});
+                    return;
+                }
+                const bool upload = request.contains("/photos/");
+                if (request.contains("test-first") && (stage == "draft-401" || (upload && stage == "photo-401"))) {
+                    reply(socket, "401 Unauthorized", {});
+                    return;
+                }
+                if (!upload) {
+                    created = true;
+                    if (stage == "draft" && !pending) {
+                        pending = socket;
+                        held = remote;
+                    } else
+                        reply(socket, "200 OK", remote);
+                    return;
+                }
+                if (accepted >= photos.size() || !request.contains(original) ||
+                    !request.contains(photos[accepted].toObject()["id"].toString().toUtf8())) {
+                    validUpload = false;
+                    reply(socket, "400 Bad Request", {});
+                    return;
+                }
+                auto photo = photos.at(accepted).toObject();
+                ++accepted;
+                photo.remove("path");
+                photo["digest"] = digest;
+                auto uploaded = remote["photos"].toArray();
+                uploaded.append(photo);
+                remote["photos"] = uploaded;
+                if (stage == "photo" && !pending) {
+                    pending = socket;
+                    held = photo;
+                } else
+                    reply(socket, "200 OK", photo);
+            });
+            client.m_syncIds = {id};
+            client.m_syncing = true;
+            client.syncNext(0);
+            if (!stage.endsWith("-401")) {
+                // A background request expires while a previously authorized
+                // read or upload is still returning a valid acknowledgement.
+                CHECK(await([&] { return pending != nullptr; }));
+                client.refreshOrders();
+                CHECK(await([&] { return !client.authenticated(); }));
+                reply(pending, "200 OK", held);
+            }
+            CHECK(await([&] { return !client.m_syncing; }));
+            qInfo() << stage << "requests after expiry" << missingSession << "accepted photos" << accepted;
+            CHECK(!client.authenticated() && client.m_current["dirty"].toBool());
+            CHECK(missingSession == 0);
+            CHECK(accepted == (stage == "photo" ? 1 : 0));
+            // Load another account and then the original without storing credentials.
+            client.m_user = {{"id", "other-tech"}, {"role", "tech"}};
+            client.m_token = "test-second";
+            client.loadUser();
+            CHECK(client.m_reports.isEmpty() && client.m_current.isEmpty());
+            client.m_user = account;
+            client.m_token = "test-renewed";
+            client.loadUser();
+            const auto saved = client.m_reports.value(id).toObject();
+            CHECK(saved["dirty"].toBool() && saved["payload"] == draft["payload"]);
+            for (const auto &photo : saved["photos"].toArray())
+                CHECK(read(QUrl(photo.toObject()["path"].toString()).toLocalFile()) == original);
+            client.m_syncIds = {id};
+            client.m_syncing = true;
+            client.syncNext(0);
+            CHECK(await([&] { return !client.m_syncing; }));
+            CHECK(!client.m_reports.value(id).toObject()["dirty"].toBool());
+            CHECK(accepted == 2 && validUpload && missingSession == 0);
+        }
+        return true;
+    }
+
     static bool multipartUploads(const QString &root) {
         QTcpServer server;
         CHECK(server.listen(QHostAddress::LocalHost));
@@ -282,7 +611,196 @@ struct LemReviewTest {
         return true;
     }
 
+    static bool recoveryBackup(const QString &root, const QString &scenario) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "local-test-session";
+        client.m_autoSync.stop();
+        client.answer("FIN.03", "", QStringLiteral("Inspeção Ângela / Unsynced"));
+        QImage photo(40, 30, QImage::Format_RGB32);
+        photo.fill(Qt::cyan);
+        const auto source = root + "/source.png";
+        CHECK(photo.save(source));
+        client.attach("EST.01", QUrl::fromLocalFile(source));
+        CHECK(client.flushEdits());
+        const auto id = client.m_current["id"].toString();
+        auto original = client.m_current;
+        auto images = original["photos"].toArray();
+        auto image = images.first().toObject();
+        const auto path = QUrl(image["path"].toString()).toLocalFile();
+        const auto bytes = read(path);
+        CHECK(!bytes.isEmpty());
+        auto damaged = bytes;
+        damaged[damaged.size() / 2] ^= 1;
+        if (scenario == "corrupt")
+            image.remove("size"); // Older reports may lack size and digest.
+        if (scenario == "cached") {
+            image["uploaded"] = true;
+            image["digest"] = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        }
+        images[0] = image;
+        original["photos"] = images;
+        original["revision"] = 1;
+        original["_conflict"] = true;
+        client.m_current = original;
+        CHECK(client.checkpointReport(original, "Fixture failed"));
+        if (scenario == "source") {
+            CHECK(QFile::remove(path));
+            client.downloadReportPhotos();
+            CHECK(!client.downloadingPhotos() && client.m_downloads.isEmpty());
+            CHECK(client.photoDownloadSummary()["unavailable"].toInt() == 1);
+            CHECK(!QFileInfo::exists(path));
+        }
+        if (scenario == "source" || scenario == "cached") {
+            CHECK(write(path, scenario == "source" ? bytes.chopped(1) : damaged));
+            client.copyLocalReport();
+            CHECK(wait(client));
+            CHECK(client.m_current["id"] == id);
+            CHECK(!client.m_reports.value(id).toObject().contains("_conflict_copy_id"));
+            if (scenario == "source")
+                CHECK(client.photoDownloadSummary()["unavailable"].toInt() == 1);
+            CHECK(write(path, bytes));
+        }
+        client.copyLocalReport();
+        CHECK(wait(client));
+        const auto copy = client.m_current;
+        CHECK(copy["id"] != id);
+        const auto duplicate = QUrl(copy["photos"].toArray().first().toObject()["path"].toString()).toLocalFile();
+        CHECK(read(duplicate) == bytes);
+
+        // A partially restored backup must not authorize replacing an offline draft.
+        CHECK(write(duplicate, scenario == "corrupt" ? damaged : bytes.chopped(1)));
+        client.m_current = client.m_reports.value(id).toObject();
+        auto remote = original;
+        remote["revision"] = 2;
+        remote.remove("_conflict");
+        remote["photos"] = QJsonArray{};
+        int reads = 0;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &) {
+            ++reads;
+            reply(socket, "200 OK", remote);
+        });
+        client.useServerReport();
+        CHECK(wait(client));
+        CHECK(reads == 0 && client.m_current["_conflict"].toBool());
+        Lem restored(root);
+        restored.m_server = client.m_server;
+        restored.m_user = client.m_user;
+        restored.loadUser();
+        const auto pending = restored.m_reports.value(id).toObject();
+        CHECK(pending["dirty"].toBool() && pending["payload"] == original["payload"]);
+        CHECK(read(path) == bytes && pending["photos"] == original["photos"]);
+        CHECK(write(duplicate, bytes));
+        client.useServerReport();
+        client.m_token.clear();
+        CHECK(wait(client) && reads == 0 && client.m_current["_conflict"].toBool());
+        client.m_token = "renewed-test-session";
+        client.useServerReport();
+        CHECK(wait(client) && reads == 1 && client.m_current["revision"] == 2);
+        CHECK(read(duplicate) == bytes);
+        return true;
+    }
+
+    static bool cameraReplay(const QString &root) {
+        const auto cache = root + "/returned";
+        const auto folder = cache + "/camera";
+        CHECK(QDir().mkpath(folder));
+        const auto mailbox = cache + "/camera-result.json";
+        const auto source = folder + "/capture-171.png";
+        QImage photo(48, 32, QImage::Format_RGB32);
+        photo.fill(Qt::cyan);
+        CHECK(photo.save(source));
+        const auto bytes = read(source);
+        Lem client(root);
+        client.demo();
+        client.answer("FIN.03", "", QStringLiteral("Ligação Âncora / field"));
+        CHECK(client.flushEdits());
+        const auto id = client.m_current["id"].toString();
+        QJsonObject result{{"reportId", id}, {"checkpoint", "EST.01"}, {"path", source}};
+        CHECK(write(mailbox, QJsonDocument(result).toJson()));
+        // A second technician may have a read-only copy of this draft.
+        Lem observer(root);
+        observer.m_server = client.m_server;
+        observer.m_user = {{"id", "other-tech"}, {"role", "tech"}};
+        observer.m_reports = client.m_reports;
+        observer.consumeCameraResult(cache);
+        CHECK(QFile::exists(source) && QFile::exists(mailbox));
+        CHECK(observer.m_reports.value(id).toObject()["photos"].toArray().isEmpty());
+        client.consumeCameraResult(cache);
+        CHECK(!QFile::exists(source) && !QFile::exists(mailbox));
+        const auto first = client.m_current;
+        CHECK(first["photos"].toArray().size() == 1);
+
+        // Simulate process death after the journal commit but before the two unlinks.
+        CHECK(write(source, bytes) && write(mailbox, QJsonDocument(result).toJson()));
+        Lem restored(root);
+        restored.m_server = client.m_server;
+        restored.m_user = client.m_user;
+        restored.loadUser();
+        CHECK(restored.m_reports.value(id).toObject()["photos"] == first["photos"]);
+        restored.consumeCameraResult(cache);
+        const auto replay = restored.m_reports.value(id).toObject();
+        qInfo() << "Camera replay" << replay["photos"].toArray().size() << "attachments";
+        CHECK(replay["photos"] == first["photos"] && replay["_edit_seq"] == first["_edit_seq"]);
+        CHECK(replay["payload"] == first["payload"] && replay["dirty"].toBool());
+        CHECK(!QFile::exists(source) && !QFile::exists(mailbox));
+
+        // A crash can leave the journal and camera result but lose the new
+        // private copy. Repair the same attachment before the first upload.
+        const auto stored = QUrl(replay["photos"].toArray().first().toObject()["path"].toString()).toLocalFile();
+        for (const bool missing : {true, false}) {
+            CHECK(missing ? QFile::remove(stored) : write(stored, bytes.left(16)));
+            restored.loadUser();
+            CHECK(write(source, bytes) && write(mailbox, QJsonDocument(result).toJson()));
+            restored.consumeCameraResult(cache);
+            CHECK(read(stored) == bytes);
+            CHECK(restored.m_reports.value(id).toObject() == replay);
+            CHECK(!QFile::exists(source) && !QFile::exists(mailbox));
+        }
+
+        // Never overwrite unrelated content, even if its length is plausible.
+        const auto different = QByteArray(16, 'x');
+        CHECK(write(stored, different) && write(source, bytes) && write(mailbox, QJsonDocument(result).toJson()));
+        restored.consumeCameraResult(cache);
+        CHECK(read(stored) == different && read(source) == bytes);
+        CHECK(restored.m_reports.value(id).toObject() == replay);
+        CHECK(write(stored, bytes));
+
+        auto uploaded = replay;
+        auto acknowledged = replay["photos"].toArray().first().toObject();
+        acknowledged["uploaded"] = true;
+        acknowledged["digest"] = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        acknowledged.remove("path");
+        uploaded["photos"] = QJsonArray{acknowledged};
+        restored.m_reports[id] = uploaded;
+        restored.m_current = {{"id", "other-draft"}};
+        CHECK(write(source, bytes) && write(mailbox, QJsonDocument(result).toJson()));
+        restored.consumeCameraResult(cache);
+        CHECK(restored.m_current["id"] == "other-draft");
+        CHECK(restored.m_reports.value(id).toObject() == uploaded);
+        CHECK(!QFile::exists(source) && !QFile::exists(mailbox));
+        restored.m_reports[id] = replay;
+
+        // The same photo selected in a second independent capture is a new attachment.
+        const auto second = folder + "/capture-172.png";
+        result["path"] = second;
+        CHECK(write(second, bytes) && write(mailbox, QJsonDocument(result).toJson()));
+        restored.consumeCameraResult(cache);
+        const auto images = restored.m_reports.value(id).toObject()["photos"].toArray();
+        CHECK(images.size() == 2 && images[0].toObject()["id"] != images[1].toObject()["id"]);
+        for (const auto &image : images)
+            CHECK(read(QUrl(image.toObject()["path"].toString()).toLocalFile()) == bytes);
+        return true;
+    }
+
     static bool storage(const QString &root) {
+        CHECK(cameraReplay(root + "/camera-restart"));
+        for (const auto &kind : {"source", "cached", "backup", "corrupt"})
+            CHECK(recoveryBackup(root + "/" + kind, kind));
         CHECK(checkpoint(root + "/draft-open", false, false));
         CHECK(checkpoint(root + "/correction-open", true, false));
 #ifdef Q_OS_WIN
@@ -464,7 +982,17 @@ struct LemReviewTest {
         client.attach("MAN.14", QUrl::fromLocalFile(path));
         auto report = client.m_current;
         auto photos = report["photos"].toArray();
-        auto uploaded = photos[0].toObject(); uploaded["uploaded"] = true; uploaded["digest"] = "original-digest";
+        auto uploaded = photos[0].toObject();
+        uploaded["uploaded"] = true;
+        uploaded["digest"] = QString(64, '0');
+        photos[0] = uploaded;
+        report["photos"] = photos;
+        client.m_current = report;
+        client.m_reports[report["id"].toString()] = report;
+        client.rotatePhoto(uploaded["id"].toString());
+        CHECK(wait(client));
+        CHECK(client.m_current == report);
+        uploaded["digest"] = QString::fromLatin1(QCryptographicHash::hash(read(path), QCryptographicHash::Sha256).toHex());
         photos[0] = uploaded; report["photos"] = photos;
         client.m_current = report; client.m_reports[report["id"].toString()] = report;
         for (int turn = 0; turn < 4; ++turn) {
@@ -558,10 +1086,27 @@ struct LemReviewTest {
             CHECK(write(path, complete.chopped(12)));
             CHECK(!client.attachToReport(id, "EST.01", QUrl::fromLocalFile(path)));
             CHECK(client.m_current["photos"] == local["photos"]);
+            if (QByteArrayView(format) == "PNG") {
+                auto damaged = complete;
+                damaged.back() ^= 1; // Damage the final IEND checksum after all pixels.
+                CHECK(write(path, damaged));
+                CHECK(!client.attachToReport(id, "EST.01", QUrl::fromLocalFile(path)));
+                CHECK(client.m_current["photos"] == local["photos"]);
+            }
             CHECK(write(path, complete));
             CHECK(client.attachToReport(id, "EST.01", QUrl::fromLocalFile(path)));
             const auto photo = client.m_current["photos"].toArray().last().toObject();
             const auto cached = QUrl(photo["path"].toString()).toLocalFile();
+            // Simulate an interrupted cache write, including a file preallocated
+            // to the expected size. Do not schedule a replacement or a deletion.
+            const auto before = client.m_current;
+            const auto partial = complete.chopped(12);
+            for (const auto &damaged : {partial, partial + QByteArray(12, '\0')}) {
+                CHECK(write(cached, damaged));
+                client.rotatePhoto(photo["id"].toString());
+                CHECK(wait(client));
+                CHECK(client.m_current == before && read(cached) == damaged);
+            }
             CHECK(write(cached, complete.chopped(12)));
             client.finish();
             CHECK(client.m_current["status"] == "draft" && client.message().contains("incompleta"));
@@ -675,6 +1220,250 @@ struct LemReviewTest {
         CHECK(restored.m_current["status"] == "draft" && restored.m_current["payload"] == payload);
         return true;
     }
+
+    static bool queuedTransferService(const QString &root) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        const auto imagePath = root + "/photo.png";
+        QImage photo(40, 30, QImage::Format_RGB32);
+        photo.fill(Qt::cyan);
+        CHECK(photo.save(imagePath));
+        client.attach("EST.01", QUrl::fromLocalFile(imagePath));
+        CHECK(client.m_current["_defer_photo_sync"].toBool());
+
+        // The Android bridge must observe the request while Lem is visible.
+        // Locking the phone before the timer fires prevents a later start.
+        bool requested = false;
+        QObject observer;
+        QObject::connect(&client, &Lem::changed, &observer, [&] {
+            requested = client.needsTransferService();
+        });
+        readRequests(server, [](QTcpSocket *socket, const QByteArray &) {
+            reply(socket, "503 Service Unavailable", {});
+        });
+        client.reportSyncBoundary();
+        CHECK(client.m_autoSync.isActive() && requested);
+        CHECK(await([&] { return client.m_retryNotBefore > 0; }));
+        CHECK(!requested && !client.needsTransferService() && client.pendingCount() == 1);
+
+        // The former route can recover after a busy server has already replied.
+        // Only a transport failure may shorten this automatic retry delay.
+        if (auto info = QNetworkInformation::instance()) {
+            const auto deadline = client.m_retryNotBefore;
+            info->transportMediumChanged(QNetworkInformation::TransportMedium::Cellular);
+            info->reachabilityChanged(QNetworkInformation::Reachability::Online);
+            CHECK(client.m_retryNotBefore == deadline && client.m_autoSync.remainingTime() > 10000);
+        }
+
+        // A report exit during network backoff must not hold the CPU awake.
+        client.answer("FIN.03", "", QStringLiteral("Ligação Âncora / inspected"));
+        client.reportSyncBoundary();
+        CHECK(client.m_autoSync.remainingTime() > 10000 && !client.needsTransferService());
+
+        // Explicit Sync is available during a local import. Preserve the newer
+        // attachment's hold and release protection when the receive pass ends.
+        client.attachMany("EST.01", {QUrl::fromLocalFile(imagePath)});
+        CHECK(client.attachingFiles() && !client.busy() && !requested);
+        client.sync();
+        CHECK(requested && client.m_autoSync.isActive());
+        CHECK(await([&] { return !client.attachingFiles(); }));
+        CHECK(client.m_current["_defer_photo_sync"].toBool());
+        bool serviceWhileLocked = requested;
+        bool protectedRefresh = false;
+        QObject::connect(&client, &Lem::changed, &observer, [&] {
+            // Once dropped, a background activity cannot restart the service.
+            serviceWhileLocked &= client.needsTransferService();
+            if (client.refreshing()) protectedRefresh = serviceWhileLocked;
+        });
+        client.m_autoSync.start(1);
+        CHECK(await([&] { return !client.m_manualSyncRequested && !client.refreshing(); }));
+        CHECK(protectedRefresh && !serviceWhileLocked);
+        CHECK(!requested && !client.needsTransferService() && client.pendingCount() == 1);
+        return true;
+    }
+
+    static bool queuedSyncWhileRefreshing(const QString &root) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        client.answer("FIN.03", "", QStringLiteral("Ligação Âncora / inspected"));
+        const auto firstId = client.m_current["id"].toString();
+        const QString secondId = "00000000-0000-4000-8000-000000000002";
+        auto second = client.m_current;
+        second["id"] = secondId;
+        client.m_reports[secondId] = second;
+        QStringList writes;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET /api/reports/")) {
+                reply(socket, "200 OK", {{"exists", false}});
+            } else if (request.startsWith("PUT /api/reports/")) {
+                const auto id = QUrl::fromEncoded(request.split(' ').value(1)).fileName();
+                writes.append(id);
+                auto remote = client.m_reports.value(id).toObject();
+                remote["revision"] = 1;
+                reply(socket, "200 OK", remote);
+            } else {
+                reply(socket, "503 Service Unavailable", {});
+            }
+        });
+        // A catalogue refresh can keep a manual sync queued while the technician
+        // continues typing. Only the unchanged report is ready to leave the device.
+        client.refresh();
+        CHECK(client.refreshing() && !client.busy() && !client.syncing());
+        client.m_retryNotBefore = QDateTime::currentMSecsSinceEpoch() + 300000;
+        client.sync();
+        CHECK(client.m_manualSyncRequested);
+        const auto delay = client.m_autoSync.remainingTime();
+        qInfo() << "Queued manual sync delay (ms)" << delay;
+        CHECK(delay > 0 && delay < 5000);
+        const auto later = QStringLiteral("Reavaliação / work in progress");
+        client.answer("FIN.03", "", later);
+        CHECK(client.flushEdits());
+        CHECK(await([&] { return !client.refreshing(); }));
+        client.startSync(false);
+        CHECK(await([&] { return !client.syncing() && !client.refreshing(); }));
+        qInfo() << "Delayed manual sync" << writes << "pending" << client.pendingCount();
+        CHECK(writes == QStringList{secondId} && client.pendingCount() == 1);
+        CHECK(client.m_current["_defer_photo_sync"].toBool());
+        CHECK(client.m_current["payload"].toObject()["answers"].toObject()["FIN.03"].toObject()["notes"] == later);
+        client.sync();
+        CHECK(await([&] { return !client.syncing() && !client.refreshing(); }));
+        CHECK(writes.size() == 2 && writes.last() == firstId && client.pendingCount() == 0);
+        return true;
+    }
+
+    static bool retryAfterHandover(const QString &root) {
+        Lem client(root);
+        client.demo();
+        auto info = QNetworkInformation::instance();
+        if (!info) {
+            qInfo() << "Network information unavailable on this platform";
+            return true;
+        }
+        client.m_server = "http://127.0.0.1";
+        client.m_token = "isolated-test-session";
+        client.answer("FIN.03", "", QStringLiteral("Ligação Âncora / inspected"));
+        const auto id = client.m_current["id"].toString();
+        CHECK(client.releasePhotoSync(id));
+        CHECK(client.pendingCount() == 1);
+
+        // A late error on the former route must not override a reconnect
+        // signal, even if a series of failures has reached maximum backoff.
+        const auto medium = QNetworkInformation::TransportMedium::Cellular;
+        for (const auto &event : {QString("online"), QString("cellular"), QString("late"), QString("server")}) {
+            client.m_autoSync.stop();
+            client.m_syncing = true;
+            client.m_retrySeconds = 600;
+            client.m_routeChangedDuringRequest = false;
+            client.m_waitingForRoute = false;
+            client.m_resumingUploads = false;
+            if (event == "online")
+                info->reachabilityChanged(QNetworkInformation::Reachability::Online);
+            else if (event != "late")
+                info->transportMediumChanged(medium);
+            client.syncFailed(event == "server" ? 504 : 0, "Connection closed");
+            if (event == "late") {
+                CHECK(client.m_autoSync.remainingTime() > 500000);
+                info->transportMediumChanged(medium);
+            }
+            const auto delay = client.m_autoSync.remainingTime();
+            CHECK(event == "server" ? delay > 500000 : delay > 0 && delay < 5000);
+            CHECK(client.pendingCount() == 1);
+            if (event == "online" || event == "cellular")
+                CHECK(client.needsTransferService());
+        }
+        return true;
+    }
+
+    static bool retryInterruptedQueue(const QString &root) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.net.setProxy(QNetworkProxy::NoProxy);
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        const auto initial = client.m_current;
+        client.answer("FIN.03", "", QStringLiteral("Ligação Âncora / inspected"));
+        CHECK(client.flushEdits());
+        auto second = client.m_current;
+        second["revision"] = 1;
+        second["dirty"] = true;
+        second.remove("_defer_photo_sync");
+        const auto secondId = second["id"].toString();
+        auto pending = initial;
+        const QString firstId = "00000000-0000-4000-8000-000000000001";
+        pending["id"] = firstId;
+        pending["revision"] = 1;
+        client.m_current = pending;
+        client.m_reports = {{firstId, pending}, {secondId, second}};
+        QImage photo(32, 24, QImage::Format_RGB32);
+        photo.fill(Qt::blue);
+        CHECK(photo.save(root + "/pending.png"));
+        CHECK(client.attachToReport(firstId, "FIN.03", QUrl::fromLocalFile(root + "/pending.png")));
+        CHECK(client.releasePhotoSync(firstId));
+        const auto bytes = read(root + "/pending.png");
+        const auto digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        const auto photoId = client.m_current["photos"].toArray().first().toObject()["id"].toString();
+        auto other = initial;
+        other["revision"] = 1;
+        int uploads = 0;
+        int writes = 0;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            const auto path = QUrl::fromEncoded(request.split(' ').value(1));
+            const auto id = path.fileName();
+            if (request.startsWith("GET ") && (id == firstId || id == secondId)) {
+                reply(socket, "200 OK", id == firstId ? pending : other);
+            } else if (request.startsWith("PUT ") && id == photoId && request.contains(bytes)) {
+                // Only this upload times out. The same connection can carry small report edits.
+                if (++uploads <= 2)
+                    reply(socket, "504 Gateway Timeout", {});
+                else if (uploads == 3)
+                    reply(socket, "200 OK", {{"id", photoId}, {"digest", QString(64, 'a')}});
+                else
+                    reply(socket, "200 OK", {{"id", photoId}, {"digest", digest}});
+            } else if (request.startsWith("PUT ") && id == secondId) {
+                ++writes;
+                const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+                other["payload"] = body["payload"];
+                other["revision"] = 2;
+                reply(socket, "200 OK", other);
+            } else {
+                reply(socket, "404 Not Found", {});
+            }
+        });
+        for (int attempt = 1; attempt <= 4; ++attempt) {
+            client.sync();
+            CHECK(await([&] { return !client.m_syncing; }));
+            CHECK(uploads == attempt);
+            if (attempt == 3) {
+                // A stale receipt for the right ID but different bytes must not
+                // clear the pending upload or replace the local evidence.
+                const auto pendingPhoto = client.m_current["photos"].toArray().first().toObject();
+                CHECK(!pendingPhoto["uploaded"].toBool() && client.pendingCount() == 1);
+                CHECK(read(QUrl(pendingPhoto["path"].toString()).toLocalFile()) == bytes);
+            }
+            if (attempt < 4)
+                CHECK(client.m_retryNotBefore > QDateTime::currentMSecsSinceEpoch());
+            if (attempt == 2) {
+                CHECK(writes == 1 && other["payload"] == second["payload"]);
+                CHECK(client.pendingCount() == 1 && client.m_reports.value(firstId).toObject()["dirty"].toBool());
+            }
+        }
+        CHECK(client.pendingCount() == 0 && writes == 1);
+        CHECK(client.m_current["photos"].toArray().first().toObject()["digest"] == digest);
+        return true;
+    }
+
     static bool evidenceSync(const QString &root) {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         for (const auto &status : {QByteArray("200 OK"), QByteArray("410 Gone")}) {
@@ -714,9 +1503,10 @@ struct LemReviewTest {
             CHECK(client.forgetReport(id, true));
             const auto recoveryId = client.m_current["id"].toString();
             CHECK(recoveryId != id && read(filename) == original);
-            if (status.startsWith("200"))
-                reply(upload, status, {{"id", photo["id"]}, {"digest", QString(64, 'a')}});
-            else
+            if (status.startsWith("200")) {
+                const auto digest = QCryptographicHash::hash(original, QCryptographicHash::Sha256);
+                reply(upload, status, {{"id", photo["id"]}, {"digest", QString::fromLatin1(digest.toHex())}});
+            } else
                 reply(upload, status, {{"detail", "Report apagado"}});
             CHECK(await([&] { return !client.m_syncing; }));
             Lem restored(path);
@@ -767,15 +1557,34 @@ struct LemReviewTest {
                 reply(socket, "200 OK", {{"id", id}, {"deleted", true}, {"revision", 1}});
             } else if (request.startsWith("PUT ") && !request.contains("name=\"replaces_id\"")) {
                 uploads.append(id);
-                reply(socket, "200 OK", {{"id", id}, {"digest", QString(64, 'a')}});
+                const auto index = id == first ? 0 : 1;
+                const auto photo = report["photos"].toArray().at(index).toObject();
+                const auto bytes = read(QUrl(photo["path"].toString()).toLocalFile());
+                const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+                reply(socket, "200 OK", {{"id", id}, {"digest", QString::fromLatin1(digest.toHex())}});
             } else {
                 reply(socket, "400 Bad Request", {});
             }
         });
         client.m_syncReport = report["id"].toString();
         client.m_syncIds = {client.m_syncReport};
+        // A partial copy on disk must not consume this attachment's ID.
+        // After restoring the file, the same queue should upload in order.
+        const auto firstPhoto = photos.first().toObject();
+        const auto firstPath = QUrl(firstPhoto["path"].toString()).toLocalFile();
+        const auto fullImage = read(firstPath);
+        CHECK(write(firstPath, fullImage.chopped(1)));
         client.m_syncing = true;
         client.syncPhotos(0, report, 0);
+        CHECK(await([&] { return !client.m_syncing; }));
+        CHECK(uploads.isEmpty() && client.m_current["dirty"].toBool());
+        CHECK(!client.m_current["photos"].toArray().first().toObject()["uploaded"].toBool());
+        CHECK(write(firstPath, fullImage));
+        client.m_syncConflicts.clear();
+        client.m_syncReport = report["id"].toString();
+        client.m_syncIds = {client.m_syncReport};
+        client.m_syncing = true;
+        client.syncPhotos(0, client.m_current, 0);
         CHECK(await([&] { return !client.m_syncing; }));
         CHECK(uploads.size() == 2);
         CHECK(uploads.first() == first && uploads.last() == second);
@@ -784,8 +1593,10 @@ struct LemReviewTest {
 
     static bool replacementSync(const QString &root) {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-        for (const auto &scenario : {QString("acknowledged"), QString("lost"), QString("legacy")}) {
-            const bool lostReply = scenario == "lost";
+        for (const auto &scenario : {QString("acknowledged"), QString("lost"), QString("legacy"),
+                                     QString("independent"), QString("older-server")}) {
+            const bool independent = scenario == "independent";
+            const bool lostReply = scenario == "lost" || independent || scenario == "older-server";
             const bool legacy = scenario == "legacy";
             QTcpServer server;
             CHECK(server.listen(QHostAddress::LocalHost));
@@ -846,6 +1657,10 @@ struct LemReviewTest {
                     metadata.remove("path");
                     remote["photos"] = QJsonArray{metadata};
                     remote["revision"] = 2;
+                    // A separate upload of the same file and a peer's DELETE
+                    // can produce exactly this manifest without replacing it.
+                    if (scenario != "older-server")
+                        remote["last_revision_replaced_photo"] = !independent;
                     if (lostReply)
                         reply(socket, "503 Service Unavailable", {});
                     else
@@ -876,6 +1691,13 @@ struct LemReviewTest {
             }
             const auto saved = restored.m_reports.value(id).toObject();
             CHECK(replacements == 1 && unexpectedWrites == 0);
+            if (independent) {
+                CHECK(saved["revision"] == QJsonValue(1) && saved["dirty"].toBool() && saved["_conflict"].toBool());
+                CHECK(saved["_inflight_photo_replacement"].toObject()["replacement"] == replacement["id"]);
+                CHECK(saved["deleted_photos"].toArray().contains(original["id"]));
+                CHECK(read(replacementPath) == bytes);
+                continue;
+            }
             if (legacy) {
                 CHECK(saved["revision"] == QJsonValue(1) && saved["dirty"].toBool());
                 CHECK(remote["photos"].toArray().first().toObject()["id"] == original["id"]);
@@ -889,6 +1711,322 @@ struct LemReviewTest {
         }
         return true;
     }
+    static bool cancelledCorrection(const QString &root) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        CHECK(client.flushEdits());
+        client.m_autoSync.stop();
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        CHECK(QDir().mkpath(client.cacheDir()));
+
+        auto local = client.m_current;
+        const auto id = local["id"].toString();
+        local["revision"] = 7;
+        local["status"] = "closed";
+        local["dirty"] = false;
+        local.remove("_defer_photo_sync");
+        client.m_current = local;
+        client.m_reports = QJsonObject{{id, local}};
+        client.m_user["role"] = "admin";
+        if (!client.desktopCorrections()) return true;
+        QStringList requests;
+        QList<QByteArray> lookups;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET ")) {
+                lookups.append(request);
+                if (lookups.size() == 1)
+                    reply(socket, "503 Service Unavailable", {});
+                else if (lookups.size() == 2)
+                    reply(socket, "200 OK", {{"exists", true}});
+                else
+                    reply(socket, "410 Gone", {{"detail", "Report apagado definitivamente"}});
+                return;
+            }
+            const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+            requests.append(body["id"].toString());
+            if (requests.size() == 1 || requests.size() == 5)
+                reply(socket, "503 Service Unavailable", {});
+            else
+                reply(socket, "409 Conflict", {{"detail", "Este identificador já pertence a outra operação"}});
+        });
+
+        // A loses the reply. A failed lookup or a still-live copy must
+        // retain the same ID. B then cancels this specific working copy.
+        for (int attempt = 1; attempt <= 4; ++attempt) {
+            client.beginReportCorrection();
+            CHECK(await([&] { return !client.busy(); }));
+            CHECK(requests.size() == attempt && !requests.last().isEmpty() && requests.last() == requests.first());
+            if (attempt < 4)
+                CHECK(client.m_current["_correction_request_id"] == requests.first());
+        }
+        CHECK(lookups.size() == 3);
+        for (const auto &lookup : lookups)
+            CHECK(lookup.startsWith("GET /api/reports/" + requests.first().toUtf8() + "/exists "));
+        CHECK(client.m_current == local && client.m_reports.value(id) == local);
+
+        Lem restarted(root);
+        restarted.m_server = client.m_server;
+        restarted.m_user = client.m_user;
+        restarted.m_token = client.m_token;
+        restarted.loadUser();
+        restarted.m_current = restarted.m_reports.value(id).toObject();
+        CHECK(restarted.m_current == local);
+        restarted.beginReportCorrection();
+        CHECK(await([&] { return !restarted.busy(); }));
+        CHECK(requests.size() == 5 && !requests.last().isEmpty() && requests.last() != requests.first());
+        return true;
+    }
+
+    static bool revisionRestore(const QString &root) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        CHECK(client.flushEdits());
+        client.m_autoSync.stop();
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        CHECK(QDir().mkpath(client.cacheDir()));
+
+        auto local = client.m_current;
+        const auto id = local["id"].toString();
+        local["revision"] = 7;
+        local["status"] = "closed";
+        local["dirty"] = false;
+        local.remove("_defer_photo_sync");
+        client.m_current = local;
+        client.m_reports = QJsonObject{{id, local}};
+        client.m_user["role"] = "admin";
+        auto restored = local;
+        restored["revision"] = 8;
+        auto schema = restored["template"].toObject();
+        schema["version"] = 9;
+        restored["template"] = schema;
+        const QJsonObject notes{{"notes", QStringLiteral("Ângela — inspeção João / Field")}};
+        restored["payload"] = QJsonObject{{"answers", QJsonObject{{"FIN.03", notes}}}};
+
+        QList<QByteArray> requests;
+        QList<QByteArray> comparisons;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET ")) {
+                comparisons.append(request);
+                if (comparisons.size() == 1)
+                    reply(socket, "404 Not Found", {{"detail", "Revisão inexistente"}});
+                else
+                    reply(socket, "200 OK", {{"before", 1}, {"after", 3}, {"revision", 7},
+                                             {"changes", QJsonArray{notes}}});
+                return;
+            }
+            requests.append(request);
+            if (requests.size() == 1)
+                reply(socket, "409 Conflict", {{"detail", "Conclua a correção."}});
+            else
+                reply(socket, "200 OK", restored);
+        });
+        QStringList results;
+        QObject::connect(&client, &Lem::adminReportResult, &client,
+                         [&](const QString &message) { results.append(message); });
+        if (!client.desktopCorrections()) {
+            client.restoreReportRevision(id, 7, 1);
+            CHECK(!client.busy() && requests.isEmpty() && !results.isEmpty() && !results.last().isEmpty());
+            return true;
+        }
+        // Previewing history must never replace a report in either local cache.
+        QVariantMap preview;
+        QStringList errors;
+        QObject::connect(&client, &Lem::revisionComparisonReady, &client,
+                         [&](const QString &, int, int, const QVariantMap &data, const QString &error) {
+                             preview = data;
+                             errors.append(error);
+                         });
+        client.compareReportRevisions(id, 1, 1);
+        CHECK(!client.busy() && comparisons.isEmpty() && errors.size() == 1 && !errors.last().isEmpty());
+        client.compareReportRevisions(id, 1, 3);
+        CHECK(await([&] { return errors.size() == 2; }));
+        CHECK(!errors.last().isEmpty() && client.m_current == local);
+        client.compareReportRevisions(id, 1, 3);
+        CHECK(await([&] { return errors.size() == 3; }));
+        CHECK(errors.last().isEmpty() && comparisons.size() == 2 && requests.isEmpty());
+        CHECK(comparisons.last().startsWith("GET /api/reports/" + id.toUtf8() + "/revisions/1/compare/3 "));
+        CHECK(preview["changes"].toList().first().toMap() == notes.toVariantMap());
+        CHECK(client.m_current == local && client.m_reports[id] == local);
+        client.restoreReportRevision(id, 6, 1);
+        CHECK(!client.busy() && requests.isEmpty() && !results.isEmpty() && !results.last().isEmpty());
+        client.restoreReportRevision(id, 7, 1);
+        CHECK(await([&] { return !client.busy(); }));
+        CHECK(results.last() == "Conclua a correção." && client.m_current == local);
+        client.restoreReportRevision(id, 7, 1);
+        CHECK(await([&] { return !client.busy(); }));
+        CHECK(requests.size() == 2 && results.last().isEmpty());
+        const auto expected = "POST /api/reports/" + id.toUtf8() + "/revisions/1/restore ";
+        const QJsonObject body{{"base_revision", 7}};
+        for (const auto &request : requests) {
+            CHECK(request.startsWith(expected));
+            CHECK(QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object() == body);
+        }
+        CHECK(client.m_current["revision"] == 8 && client.m_template == schema);
+        CHECK(client.m_current["payload"] == restored["payload"]);
+        CHECK(!client.m_current["dirty"].toBool());
+        Lem reopened(root);
+        reopened.m_server = client.m_server;
+        reopened.m_user = client.m_user;
+        reopened.loadUser();
+        const auto saved = reopened.m_reports[id].toObject();
+        CHECK(saved["revision"] == 8 && saved["template"] == schema && saved["payload"] == restored["payload"]);
+        return true;
+    }
+
+    static bool offlineRetirement(const QString &root) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        for (const auto &scenario : {QString("accepted"), QString("both"), QString("retry"), QString("value"),
+                                     QString("partial"), QString("edited"), QString("closed")}) {
+            QTcpServer server;
+            CHECK(server.listen(QHostAddress::LocalHost));
+            const auto url = QString("http://127.0.0.1:%1").arg(server.serverPort());
+            const auto path = root + "/" + scenario;
+            Lem client(path);
+            client.demo();
+            client.m_server = url;
+            client.m_token = "isolated-test-session";
+            client.m_autoSync.stop();
+            QImage image(32, 24, QImage::Format_RGB32);
+            image.fill(Qt::cyan);
+            CHECK(image.save(path + "/local.png"));
+            client.attach("EST.18", QUrl::fromLocalFile(path + "/local.png"));
+            CHECK(await([&] { return !client.attachingFiles(); }));
+            CHECK(client.flushEdits());
+            auto report = client.m_current;
+            const auto id = report["id"].toString();
+            auto photo = report["photos"].toArray().first().toObject();
+            const auto filename = QUrl(photo["path"].toString()).toLocalFile();
+            const auto bytes = read(filename);
+            CHECK(!bytes.isEmpty());
+            const auto digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+            photo["checkpoint"] = "EST.10";
+            report["photos"] = QJsonArray{photo};
+            report["revision"] = 1;
+            report["dirty"] = true;
+            report.remove("_defer_photo_sync");
+            auto schema = report["template"].toObject();
+            schema["version"] = 6;
+            const QJsonArray items{QJsonObject{{"id", "EST.10"}}, QJsonObject{{"id", "EST.18"}}};
+            const QJsonArray maintenance{QJsonObject{{"id", "MAN.21"}}, QJsonObject{{"id", "MAN.22"}}};
+            schema["sections"] = QJsonArray{QJsonObject{{"id", "EST"}, {"items", items}},
+                                            QJsonObject{{"id", "MAN"}, {"items", maintenance}}};
+            report["template"] = schema;
+            const QString note = QStringLiteral("Ângela — ligação / field\nSão João");
+            const auto payload = [&scenario](QString notes, QString value) {
+                const QJsonObject former{{"value", value}, {"notes", notes}};
+                const QJsonObject general{{"value", "NA"}, {"notes", "Anterior / Original"}};
+                QJsonObject answers{{"EST.10", former}, {"EST.18", general}};
+                if (scenario == "both") {
+                    // MAN.21 is archived only when the old general field already has another answer.
+                    answers["MAN.21"] = QJsonObject{{"value", ""}, {"notes", "MAN " + notes}};
+                    answers["MAN.22"] = general;
+                }
+                return QJsonObject{{"answers", answers}};
+            };
+            auto remote = report;
+            remote["photos"] = QJsonArray{};
+            remote["payload"] = payload("Limpeza antiga", "NOK");
+            remote = Checklist::correctedDraft(remote);
+            const auto archive = remote["payload"].toObject().value("retired_answers");
+            CHECK(archive.isObject());
+            report["payload"] = payload(note, scenario == "value" ? "OK" : "NOK");
+            if (scenario == "closed") {
+                report = Checklist::correctedDraft(report);
+                report["status"] = "closed";
+                report["offline_photos"] = true;
+            } else if (scenario == "partial") {
+                report = Checklist::correctedDraft(report);
+                auto data = report["payload"].toObject();
+                data["answers"] = QJsonObject{{"EST.18", QJsonObject{{"notes", note.chopped(1)}}}};
+                report["payload"] = data;
+            }
+            CHECK(client.checkpointReport(report, "Fixture checkpoint failed"));
+
+            int puts = 0, uploads = 0;
+            readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+                if (request.startsWith("GET ")) {
+                    reply(socket, "200 OK", remote);
+                } else if (request.contains("/photos/")) {
+                    if (request.contains("EST.18") && request.contains(bytes)) ++uploads;
+                    const QJsonObject ack{{"id", photo["id"]}, {"digest", digest}, {"checkpoint", "EST.18"}};
+                    remote["photos"] = QJsonArray{ack};
+                    reply(socket, "200 OK", ack);
+                } else {
+                    ++puts;
+                    const auto body = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+                    if (body["payload"].toObject()["retired_answers"] != archive) {
+                        reply(socket, "422 Unprocessable Entity", {});
+                        return;
+                    }
+                    remote["payload"] = body["payload"];
+                    remote["status"] = body["status"];
+                    remote["revision"] = remote["revision"].toInt() + 1;
+                    if (scenario == "retry")
+                        reply(socket, "503 Service Unavailable", {});
+                    else
+                        reply(socket, "200 OK", remote);
+                }
+            });
+            const auto sync = [&] {
+                Lem upgraded(path);
+                upgraded.m_server = url;
+                upgraded.m_user = client.m_user;
+                upgraded.m_token = client.m_token;
+                upgraded.loadUser();
+                upgraded.m_autoSync.stop();
+                upgraded.m_syncIds = {id};
+                upgraded.m_syncing = true;
+                upgraded.syncNext(0);
+                if (scenario == "edited") {
+                    upgraded.m_current = upgraded.m_reports.value(id).toObject();
+                    upgraded.m_template = upgraded.m_current["template"].toObject();
+                    upgraded.answer("EST.18", "NA", "Anterior / Original\n" + note + "\nMais / Later");
+                }
+                CHECK(await([&] { return !upgraded.m_syncing; }));
+                qInfo() << scenario << puts << uploads << upgraded.m_message;
+                return true;
+            };
+            CHECK(sync());
+            if (scenario == "retry") {
+                CHECK(puts == 1 && uploads == 0);
+                CHECK(sync());
+            }
+            Lem restored(path);
+            restored.m_server = url;
+            restored.m_user = client.m_user;
+            restored.loadUser();
+            const auto saved = restored.m_reports.value(id).toObject();
+            CHECK(read(filename) == bytes && saved["template"].toObject()["version"] == 10);
+            const auto data = saved["payload"].toObject();
+            if (scenario == "value" || scenario == "partial") {
+                CHECK(puts == 0 && uploads == 0 && saved["_conflict"].toBool() && saved["dirty"].toBool());
+                CHECK(data == Checklist::correctedDraft(report)["payload"].toObject());
+                continue;
+            }
+            CHECK(puts == (scenario == "closed" ? 2 : 1) && uploads == 1);
+            CHECK(remote["status"] == (scenario == "closed" ? "closed" : "draft"));
+            CHECK(data["retired_answers"] == archive && saved["dirty"].toBool() == (scenario == "edited"));
+            const auto sent = remote["payload"].toObject()["answers"].toObject()["EST.18"].toObject().value("notes");
+            CHECK(sent == "Anterior / Original\n" + note);
+            if (scenario == "both") {
+                CHECK(archive.toObject().contains("MAN.21"));
+                CHECK(data["answers"].toObject()["MAN.24"].toObject()["notes"] == "Anterior / Original\nMAN " + note);
+            }
+            const auto expected = sent.toString() + (scenario == "edited" ? "\nMais / Later" : "");
+            CHECK(data["answers"].toObject()["EST.18"].toObject()["notes"] == expected);
+            CHECK(saved["photos"].toArray().first().toObject()["uploaded"].toBool());
+        }
+        return true;
+    }
+
     static bool migrationSync(const QString &root) {
         // Equal answers do not imply equal forms: a rejected historical closure
         // may need a draft PUT solely to acknowledge the new template/marker.
@@ -1021,15 +2159,28 @@ int main(int argc, char **argv) {
     app.setApplicationVersion("0.3.0");
     QTemporaryDir root;
     const QString mode = argc > 1 ? argv[1] : "";
+#ifdef Q_OS_WIN
+    if (mode == "multipart" && !LemReviewTest::lockedSession(root.path() + "/locked"))
+        return 1;
+#endif
     const bool ok = mode == "storage"     ? LemReviewTest::storage(root.path())
-                    : mode == "multipart" ? LemReviewTest::multipartUploads(root.path())
+                    : mode == "multipart" ? LemReviewTest::multipartUploads(root.path()) &&
+                                             LemReviewTest::sessionExpiry(root.path() + "/expiry") &&
+                                             LemReviewTest::manualSyncOnRestore(root.path() + "/pending")
                     : mode == "signature" ? LemReviewTest::signature(root.path())
                     : mode == "rotation" ? LemReviewTest::rotation(root.path())
                     : mode == "rejected-closure" ? (LemReviewTest::rejectedClosure(root.path() + "/validation", 422)
                                                    && LemReviewTest::rejectedClosure(root.path() + "/size", 413))
                     : mode == "field-integrity" ? LemReviewTest::fieldIntegrity(root.path())
-                    : mode == "migration-sync" ? LemReviewTest::migrationSync(root.path())
+                    : mode == "revision-restore" ? LemReviewTest::revisionRestore(root.path() + "/restore") &&
+                                                  LemReviewTest::cancelledCorrection(root.path() + "/retry")
+                    : mode == "migration-sync" ? LemReviewTest::migrationSync(root.path()) &&
+                                                 LemReviewTest::offlineRetirement(root.path())
                     : mode == "evidence-sync" ? LemReviewTest::evidenceSync(root.path()) &&
+                                                LemReviewTest::queuedTransferService(root.path() + "/service") &&
+                                                LemReviewTest::queuedSyncWhileRefreshing(root.path() + "/queued") &&
+                                                LemReviewTest::retryAfterHandover(root.path() + "/handover") &&
+                                                LemReviewTest::retryInterruptedQueue(root.path() + "/retry") &&
                                                 LemReviewTest::firstUploadOrder(root.path() + "/offline") &&
                                                 LemReviewTest::replacementSync(root.path())
                                           : LemReviewTest::cleanup(root.path());

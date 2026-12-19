@@ -72,6 +72,47 @@ int main(int argc,char **argv) {
     const auto answer = [&client](const QString &key) {
         return QJsonObject::fromVariantMap(client.current()["payload"].toMap()["answers"].toMap()[key].toMap());
     };
+    for (const auto key : {"SEG.02", "SEG.03", "SEG.04", "SEG.06"})
+        CHECK(answer(key)["value"] == "OK");
+    CHECK(answer("SEG.05")["value"] == "NA");
+    CHECK(answer("MAN.03")["value"] == "NA");
+    CHECK(answer("SEG.01").isEmpty() && answer("MAN.02").isEmpty());
+    QFile currentFile(shared.filePath("checklist-v1.json"));
+    CHECK(currentFile.open(QIODevice::ReadOnly));
+    const auto currentForm = QJsonDocument::fromJson(currentFile.readAll()).object();
+    for (const auto connectors : {"AC", "2x T2 / Mennekes", "T2 / CCS2", "CHAdeMO", "Unknown", "",
+                                  "AC + DC", "AC-DC", "T2 / AC unknown"}) {
+        QString error;
+        const auto form = Checklist::forCharger(currentForm, QJsonObject{{"connectors", connectors}}, &error);
+        const auto defaults = Checklist::initialAnswers(form, {}, "Ângela / Field");
+        const bool acOnly = QString(connectors) == "AC" || QString(connectors) == "2x T2 / Mennekes";
+        CHECK(error.isEmpty());
+        CHECK((defaults["MAN.02"].toObject()["value"] == "NA") == acOnly);
+    }
+    // A moved key keeps its default. Removed keys and new meanings start empty.
+    const QJsonArray rows{
+        QJsonObject{{"id", "q_new"}, {"display_code", "MAN.02"}},
+        QJsonObject{{"id", "SEG.02"}, {"display_code", "SITE.21"}},
+        QJsonObject{{"id", "EST.04"}, {"display_code", "SITE.22"}}};
+    const QJsonArray groups{
+        QJsonObject{{"id", "SITE"}, {"items", rows}},
+        QJsonObject{{"id", "ANT"}, {"items", QJsonArray{QJsonObject{{"id", "MAN.03"}}}}}};
+    const QJsonObject changed{{"sections", groups}, {"load_test_connectors", QJsonArray{"AC Type 2"}}};
+    const QJsonObject details{{"serial", "Évora-001"}, {"model", "DC60"}};
+    const auto filtered = Checklist::initialAnswers(changed, details, "Ângela / Field");
+    CHECK(filtered.size() == 2);
+    CHECK(filtered["SEG.02"].toObject()["value"] == "OK");
+    CHECK(filtered["EST.04"].toObject()["value"] == "Évora-001");
+
+    for (const auto key : {"MAN.16", "MAN.17", "MAN.18", "MAN.19"}) {
+        client.answer(key, "NA", "");
+        CHECK(answer(key)["notes"] == "Não realizado" && MaintenanceRules::untouched(answer(key)));
+        client.beginNotesEdit(key);
+        CHECK(answer(key)["notes"] == "");
+        client.answer(key, "NA", "Não realizado", true);
+        client.setAssessment(key, "OK");
+        CHECK(answer(key)["notes"] == "Não realizado" && !MaintenanceRules::untouched(answer(key)));
+    }
     client.answer("EST.15", "NA", ""); CHECK(answer("EST.15")["notes"] == "Sem TPM");
     client.answer("EST.15", "OK", "Sem TPM"); CHECK(answer("EST.15")["notes"] == "");
     client.answer("EST.15", "NA", ""); client.beginNotesEdit("EST.15");

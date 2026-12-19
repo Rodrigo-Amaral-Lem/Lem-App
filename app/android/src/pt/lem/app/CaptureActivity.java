@@ -159,21 +159,18 @@ public class CaptureActivity extends Activity {
             // Some system cameras ignore EXTRA_OUTPUT and return their own URI.
             // Copy only into our temporary file; never remove the gallery original.
             try {
-                if (request == PICK_REQUEST && (data == null || data.getData() == null))
-                    throw new java.io.IOException("No selected evidence");
-                if (photo != null && photo.length() == 0 && data != null && data.getData() != null && !data.getData().equals(photoUri)) {
-                    try (InputStream input = getContentResolver().openInputStream(data.getData());
-                         FileOutputStream output = new FileOutputStream(photo)) {
-                        byte[] buffer = new byte[65536]; long total = 0; int count;
-                        if (input == null) throw new java.io.IOException("No camera data");
-                        while ((count = input.read(buffer)) != -1) {
-                            total += count;
-                            if (total > (video ? 60L : 20L) * 1024 * 1024) throw new java.io.IOException("Evidence too large");
-                            output.write(buffer, 0, count);
-                        }
+                long limitBytes = (video ? 60L : 20L) * 1024 * 1024;
+                if (photo == null)
+                    throw new java.io.IOException("Missing capture path");
+                if (CameraFlow.needsProviderCopy(request == PICK_REQUEST, photo)) {
+                    Uri selected = data == null ? null : data.getData();
+                    if (selected == null || selected.equals(photoUri))
+                        throw new java.io.IOException("No selected evidence");
+                    try (InputStream input = getContentResolver().openInputStream(selected)) {
+                        CameraFlow.copySelection(input, photo, limitBytes);
                     }
                 }
-                if (photo == null || !photo.isFile() || photo.length() == 0 || photo.length() > (video ? 60L : 20L) * 1024 * 1024)
+                if (!photo.isFile() || photo.length() == 0 || photo.length() > limitBytes)
                     throw new java.io.IOException("Invalid capture");
                 finishCapture("", true);
             } catch (Exception error) {

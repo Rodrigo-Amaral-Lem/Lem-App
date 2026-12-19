@@ -41,7 +41,7 @@ inline QString joinedNotes(const QStringList &texts) {
 inline QString legacyMilliamps(const QString &raw) {
     const auto match = QRegularExpression(
         "^([0-9]{1,9}(?:[.,][0-9]{1,6})?)\\s*(mA|A)$",
-        QRegularExpression::CaseInsensitiveOption).match(raw);
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption).match(raw);
     if (!match.hasMatch()) return {};
 
     // Keep the fractional digits as an integer ratio so conversion never rounds.
@@ -83,8 +83,8 @@ inline QJsonObject payload(QJsonObject result) {
         retired["EST.10"] = formerAnswer;
         const auto formerNotes = formerAnswer.toObject()["notes"].toString();
         if (!formerNotes.trimmed().isEmpty()) {
-            auto general = answers["EST.18"].toObject();
-            if (general.isEmpty()) general = QJsonObject{{"value", ""}, {"notes", ""}};
+            auto general = answers.value("EST.18").toObject();
+            if (!answers.value("EST.18").isObject()) general["value"] = "";
             general["notes"] = joinedNotes({general["notes"].toString(), formerNotes});
             answers["EST.18"] = general;
         }
@@ -170,7 +170,7 @@ inline QJsonObject report(QJsonObject result) {
     schema["sections"] = sections;
     result["template"] = schema;
     transformPayloads(result, payload);
-    auto photos = result["photos"].toArray();
+    auto photos = result.value("photos").toArray();
     for (int photoIndex = 0; photoIndex < photos.size(); ++photoIndex) {
         auto photo = photos[photoIndex].toObject();
         photo["checkpoint"] = checkpoint(photo["checkpoint"].toString());
@@ -196,7 +196,7 @@ inline QJsonObject tripTimeReport(QJsonObject result) {
     if (result["status"] != "draft" || schema["version"].toInt() != 7) return result;
     // Use the shipped definitions for new questions; retain all frozen connector
     // expansions and historical sections from the editable copy.
-    QFile file(":/shared/checklist-v1.json");
+    QFile file(":/shared/checklist-v10.json");
     if (!file.open(QIODevice::ReadOnly)) return result;
     QJsonObject definitions;
     for (const auto section : QJsonDocument::fromJson(file.readAll()).object()["sections"].toArray())
@@ -260,7 +260,7 @@ inline QJsonObject tripModeReport(QJsonObject report) {
     auto schema = report["template"].toObject();
     const int version = schema["version"].toInt();
     if ((version != 8 && version != 9) || report["status"] != "draft") return report;
-    QFile file(":/shared/checklist-v1.json");
+    QFile file(":/shared/checklist-v10.json");
     if (!file.open(QIODevice::ReadOnly)) return report;
     QJsonObject definitions;
     for (const auto group : QJsonDocument::fromJson(file.readAll()).object()["sections"].toArray())
