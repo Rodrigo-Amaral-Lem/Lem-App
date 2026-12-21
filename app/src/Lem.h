@@ -401,7 +401,7 @@ class Lem : public QObject {
     void writeIntervention(QString id, QString suffix, QVariantMap fields);
     struct ContractExportJob {
         QString contractId, contractName, kind, directory, token, server;
-        QJsonObject presentation;
+        QJsonObject presentation, identity, chargers;
         QJsonArray queue, results, localClosures;
         int index = 0, saved = 0, failed = 0;
         bool cancelled = false;
@@ -422,7 +422,8 @@ class Lem : public QObject {
     void receiveContractPresentation(const QString &cid, const QJsonObject &style);
     void setPresentationSaveState(const QString &cid, const QString &state, const QString &message);
     QJsonObject m_reportPresentationSave;
-    void exportPreparedReport(QString kind, QUrl target);
+    QJsonObject exportDocument(QJsonObject report, QJsonObject identity = {}) const;
+    void exportPreparedReport(QString kind, QUrl target, QJsonObject identity = {});
     bool canReadRevisions() const;
     void downloadExport(QString path, QString kind, QUrl target);
     static QJsonObject stationIdentity(const QJsonObject &details);

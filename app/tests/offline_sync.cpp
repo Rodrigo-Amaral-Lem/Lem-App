@@ -703,7 +703,7 @@ int main(int argc, char **argv) {
     QDesktopServices::setUrlHandler("file", &exportViewer, "view");
     // These integration fixtures only contact the disposable loopback server.
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.21.0"));
+    app.setApplicationVersion(qEnvironmentVariable("LEM_TEST_CLIENT_VERSION", "0.22.0"));
     app.setOrganizationName("Lem-Offline-Test");
     app.setApplicationName("Lem Offline Test");
     const auto args = app.arguments();
@@ -1736,6 +1736,24 @@ int main(int argc, char **argv) {
     CHECK(owner.current()["owner_id"] != legacyAdmin.user()["id"]);
     LemReviewTest::cachedReport(legacyAdmin, QJsonObject::fromVariantMap(owner.current()));
     const auto brandingOutput = qEnvironmentVariable("LEM_BRANDING_TEST_OUTPUT", temp.path());
+    // Another administrator renames the contract after closure, while the
+    // technician still has the old catalogue and the original signed report.
+    const QVariantMap previous{{"company", "Offline performance"}, {"year", 2026}, {"semester", 1}, {"kind", "TRE"}};
+    auto renamed = previous;
+    renamed["company"] = "Âncora";
+    renamed["kind"] = "Field";
+    renamed["previous"] = previous;
+    bool renameAccepted = false;
+    const auto renameWatch = QObject::connect(&legacyAdmin, &Lem::contractDetailsSaved,
+        [&](QString id, bool saved, QString) { renameAccepted = id == contract && saved; });
+    legacyAdmin.editContractDetails(contract, false, renamed);
+    CHECK(until([&] { return renameAccepted; }) && settled(legacyAdmin));
+    QObject::disconnect(renameWatch);
+    owner.exportContract(contract, "bundle", QUrl::fromLocalFile(brandingOutput));
+    CHECK(until([&] { return !owner.contractExport()["active"].toBool(); }));
+    CHECK(owner.contractExport()["contract_name"] == "2026_1ºS_Âncora_Field");
+    CHECK(owner.contractExport()["saved"].toInt() > 0 && !owner.contractExport()["failed"].toInt());
+    CHECK(owner.current()["snapshot"] == closedBeforeCorrection["snapshot"].toVariant());
     for (auto exporter : {&owner, &legacyAdmin}) for (const auto &kind : {QString("pdf"), QString("bundle")}) {
         // A pre-branding server response had no contract ID or presentation. Its
         // charger catalogue may no longer be cached when opening the old report.

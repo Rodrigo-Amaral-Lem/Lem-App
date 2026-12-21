@@ -36,7 +36,8 @@ static QJsonObject report(QString id, QString imagePath) {
     const QJsonObject photo{{"id", "photo"}, {"checkpoint", "EST.01"}, {"mime", "image/png"},
         {"path", QUrl::fromLocalFile(imagePath).toString()}, {"size", double(QFileInfo(imagePath).size())}};
     const QJsonObject answers{{"EST.01", QJsonObject{{"value", "OK"}}}};
-    return {{"id", id}, {"charger_id", "charger"}, {"contract_id", "contract"}, {"owner_id", "technician"},
+    const auto member = id == "collision" ? "detached" : id == "remote" ? "remote-charger" : "charger";
+    return {{"id", id}, {"charger_id", member}, {"contract_id", "contract"}, {"owner_id", "technician"},
         {"status", "closed"}, {"revision", 2}, {"technician", "Synthetic technician"},
         {"finished", "2026-11-17T10:20:30Z"},
         {"snapshot", QJsonObject{{"charger", charger}, {"contract", QJsonObject{{"name", "Contract"}}}}},
@@ -55,9 +56,12 @@ struct LemReviewTest {
         c.m_user = {{"id", "technician"}, {"role", "tech"}, {"name", "Test"}};
         c.m_contract = "contract";
         c.m_contracts = QJsonArray{QJsonObject{{"id", "contract"}, {"name", "Synthetic contract"}}};
+        c.m_chargers = QJsonArray{QJsonObject{{"id", "charger"}, {"contract_id", "contract"},
+            {"external_id", "CACHED"}, {"details", QJsonObject{{"model", "Offline model"}}}}};
         c.m_current = {{"id", "open-draft"}, {"status", "draft"}, {"payload", QJsonObject{{"answers", QJsonObject{}}}}};
         auto stale = report("local", photo); stale["status"] = "draft"; stale["owner_id"] = "other";
         c.m_reports["local"] = stale;
+        c.m_reports["collision"] = report("collision", photo);
         auto pending = report("pending", photo); pending["dirty"] = true; pending["revision"] = 0;
         c.m_reports["pending"] = pending;
         auto foreign = pending; foreign["id"] = "foreign"; foreign["owner_id"] = "other";
@@ -95,9 +99,15 @@ int main(int argc, char **argv) {
     const auto endpoint = "http://127.0.0.1:" + QString::number(server.serverPort());
     const auto imagePath = root.filePath("image.png");
     QImage image(24, 16, QImage::Format_RGB32); image.fill(Qt::cyan); CHECK(image.save(imagePath));
-    QString pdfError; const auto pdf = ReportPdf::render(report("remote", imagePath), &pdfError); CHECK(pdfError.isEmpty());
+    const QJsonObject contract{{"name", "Âncora_Field"}, {"company", "Energia São João"}};
+    const QJsonObject details{{"address", "Praça Nova / Field Road"}, {"power_limit", 0}};
+    const QJsonObject charger{{"external_id", "NEW-002"}, {"address", details["address"]}, {"power_limit", 0}};
+    const QJsonObject identity{{"contract", contract}, {"charger", charger}};
+    auto download = report("remote", imagePath);
+    download["snapshot"] = QJsonObject{{"contract", contract}, {"charger", QJsonObject{{"external_id", "remote"}}}};
+    QString pdfError; const auto pdf = ReportPdf::render(download, &pdfError); CHECK(pdfError.isEmpty());
     QByteArray zip; QBuffer zipBuffer(&zip); zipBuffer.open(QIODevice::WriteOnly);
-    CHECK(ReportBundle::archive(report("remote", imagePath), zipBuffer, &pdfError));
+    CHECK(ReportBundle::archive(download, zipBuffer, &pdfError));
     Lem client(root.filePath("cache")); LemReviewTest::prepare(client, endpoint, imagePath);
     const auto originalCurrent = LemReviewTest::current(client), originalCache = LemReviewTest::cached(client);
     QString mode = "good"; QMap<QString, int> requests; int resets = 0;
@@ -112,20 +122,33 @@ int main(int argc, char **argv) {
                 if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
             if (buffer->size() < end + 4 + length) return;
             socket->setProperty("sent", true);
-            const auto parts = buffer->split(' '); const QString path = QString::fromLatin1(parts[1]);
+            const auto parts = buffer->split(' ');
+            const auto url = QUrl::fromEncoded(parts[1]);
+            const auto path = url.path();
             ++requests[path]; QByteArray status = "200 OK", payload = "{}"; bool truncate = false;
             if (path == "/api/contracts/contract/presentation") {
                 if (mode == "trash") status = "423 Locked";
-                else payload = QJsonDocument(report("local", imagePath)["presentation"].toObject()).toJson();
-            } else if (path == "/api/contracts/contract/chargers?include_detached=true") {
+                else {
+                    auto style = report("local", imagePath)["presentation"].toObject();
+                    if (url.query() == "include_identity=true")
+                        style["export_identity"] = QJsonObject{{"contract", contract}};
+                    if (url.query() == "include_identity=true&charger_id=charger")
+                        style["export_identity"] = identity;
+                    payload = QJsonDocument(style).toJson();
+                }
+            } else if (path == "/api/contracts/contract/chargers" && url.query() == "include_detached=true") {
                 if (mode == "ack-during-list") LemReviewTest::acknowledgePending(client);
                 QJsonArray rows;
                 for (const auto id : {"local", "remote", "collision", "bad-file", "gone", "draft"})
                     rows.append(QJsonObject{{"id", id}, {"status", QString(id) == "draft" ? "draft" : "closed"}});
                 const auto detached = rows.takeAt(2);
+                const auto remote = rows.takeAt(1);
                 payload = QJsonDocument(QJsonArray{
-                    QJsonObject{{"id", "charger"}, {"reports", rows}},
-                    QJsonObject{{"id", "detached"}, {"attached", false}, {"reports", QJsonArray{detached}}}
+                    QJsonObject{{"id", "charger"}, {"reports", rows}, {"external_id", "NEW-002"}, {"details", details}},
+                    QJsonObject{{"id", "remote-charger"}, {"external_id", "remote"}, {"details", QJsonObject{}},
+                                {"reports", QJsonArray{remote}}},
+                    QJsonObject{{"id", "detached"}, {"external_id", "NEW-002"}, {"details", details},
+                                {"attached", false}, {"reports", QJsonArray{detached}}}
                 }).toJson();
             } else if (path == "/unrelated") {
                 QTimer::singleShot(500, socket, [socket] {
@@ -145,6 +168,10 @@ int main(int argc, char **argv) {
                 } else if (id == "restricted") status = "403 Forbidden";
                 else if (segments.size() == 4) {
                     auto metadata = report(id, imagePath);
+                    if (url.query() == "include_identity=true") {
+                        metadata["export_identity"] = identity;
+                        metadata["technician"] = "José / Field team";
+                    }
                     auto photos = metadata["photos"].toArray(); auto photo = photos[0].toObject();
                     photo.remove("path"); photos[0] = photo; metadata["photos"] = photos;
                     payload = QJsonDocument(metadata).toJson();
@@ -193,10 +220,25 @@ int main(int argc, char **argv) {
         const auto dir = result["directory"].toString(); CHECK(dir != firstDirectory); firstDirectory = dir;
         const auto manifest = QJsonDocument::fromJson(bytes(QDir(dir).filePath("resumo-exportacao.json"))).object();
         CHECK(manifest["results"].toArray().size() == 6 && manifest["remaining"].toArray().isEmpty());
+        CHECK(QFileInfo(dir).fileName().startsWith("Âncora_Field_"));
+        CHECK(result["contract_name"] == "Âncora_Field");
+        for (const auto value : manifest["results"].toArray()) {
+            const auto row = value.toObject();
+            if (row["status"] != "saved") continue;
+            const auto expected = row["id"] == "remote" ? "remote_Âncora_Field" : "NEW-002_Âncora_Field";
+            CHECK(row["identifier"] == expected);
+            CHECK(QFileInfo(row["file"].toString()).completeBaseName() == expected);
+        }
         int files = 0; QDirIterator it(dir, {QString(kind) == "pdf" ? "*.pdf" : "*.zip"}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const auto content = bytes(it.next());
-            CHECK(content.startsWith(QString(kind) == "pdf" ? "%PDF-" : "PK")); ++files;
+            CHECK(content.startsWith(QString(kind) == "pdf" ? "%PDF-" : "PK"));
+            if (QString(kind) == "bundle" && !it.fileName().startsWith("remote")) {
+                CHECK(content.contains("NEW-002_Âncora_Field.json"));
+                CHECK(content.contains("Praça Nova / Field Road"));
+                CHECK(!content.contains("Offline model"));
+            }
+            ++files;
         }
         CHECK(files == 4);
         CHECK(QDir(dir).exists("report-collision"));
@@ -252,6 +294,20 @@ int main(int argc, char **argv) {
     CHECK(client.resetTechnicianPassword("target", "SyntheticPassword123!"));
     CHECK(waitFor([&] { return !client.busy(); }));
     CHECK(client.passwordReset()["state"].toString() == "error");
+    for (const bool pending : {false, true}) {
+        Lem observer(root.filePath(pending ? "new-local" : "confirmed"));
+        LemReviewTest::prepare(observer, endpoint, imagePath);
+        const auto source = pending ? LemReviewTest::cached(observer)["pending"].toObject() : report("local", imagePath);
+        LemReviewTest::openCached(observer, source);
+        const auto target = root.filePath(pending ? "new-local.zip" : "confirmed.zip");
+        observer.exportReport("bundle", QUrl::fromLocalFile(target));
+        CHECK(waitFor([&] { return !observer.busy(); }));
+        CHECK(bytes(target).contains("NEW-002_Âncora_Field.json"));
+        CHECK(bytes(target).contains("Energia São João") && bytes(target).contains("Praça Nova / Field Road"));
+        if (!pending) CHECK(bytes(target).contains("José / Field team"));
+        CHECK(LemReviewTest::current(observer)["snapshot"] == source["snapshot"]);
+        CHECK(!LemReviewTest::current(observer).contains("export_identity"));
+    }
     // A real refused connection still permits a complete, previously cached export.
     server.close();
     for (const QString kind : {"pdf", "bundle"}) {
@@ -262,6 +318,7 @@ int main(int argc, char **argv) {
         offline.exportReport(kind, QUrl::fromLocalFile(target));
         CHECK(waitFor([&] { return !offline.busy(); }));
         CHECK(bytes(target).startsWith(kind == "pdf" ? "%PDF-" : "PK"));
+        if (kind == "bundle") CHECK(bytes(target).contains("CACHED_Synthetic-contract.json"));
     }
     QDesktopServices::unsetUrlHandler("file");
     qInfo() << "PASS: selected PDF and ZIP preserve existing files on correction, deletion or denied access and export locally during an outage";

@@ -1,12 +1,12 @@
 # Build and release the client
 
-This guide describes the current `0.20.0` source. Run all commands from the **App repository
+This guide describes the current `0.22.0` source. Run all commands from the **App repository
 root**, which contains `app/`, `shared/` and `docs/`. Build and staging examples use ignored
 subdirectories of `build/`; no sibling working directory is required.
 
-App **0.20.0** uses Android code **222** and checklist **10**. Both authentication modes require
-Server 0.20.0 with a client minimum of 0.19.2 and a latest version of 0.20.0.
-Clients before 0.19.2 can edit historical rows.
+App **0.22.0** uses Android code **229** and checklist **11**. Upgrade the server first.
+In both modes, Server 0.22.0 accepts clients from 0.20.1 through 0.22.0.
+Older compatible clients see an update notice. Clients before 0.20.1 lack checklist v11.
 Back up the database and follow the [server upgrade](../../Server/docs/deployment.md) before
 distributing the app. Install over existing profiles to preserve reports. Verify that older
 clients receive an upgrade explanation at login and on authenticated requests.
@@ -308,7 +308,7 @@ python -m unittest discover -s tools/tests -v
 ### Qt Creator and device checks
 
 Use an Android Qt kit, compatible SDK/NDK/JDK and the desired ABIs in Qt Creator. The project
-currently declares package ID `pt.lem.app`, base version name `0.20.0` and version code **222**.
+currently declares package ID `pt.lem.app`, base version name `0.22.0` and version code **229**.
 Increase the version code for a future Android release. Changing a package ID creates a different
 installation; synchronize outstanding reports before switching or uninstalling.
 

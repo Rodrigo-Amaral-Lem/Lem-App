@@ -289,6 +289,11 @@ owner, answers and report revision. Export applies the newest received presentat
 old snapshots still default to Lem when no presentation is available.
 
 `ReportBundle.h` streams a standard stored ZIP with CRC32, UTF-8 names and data descriptors.
+Current exports apply `export_identity` to a temporary copy. Online reads obtain it with
+`include_identity=true`. The batch exporter matches catalogue entries by membership ID
+and refreshes the destination name. Pending local closures can use the contract presentation
+endpoint with their charger ID. Explicit revision requests keep historical data.
+
 Closed reports with all originals use local PDF/ZIP generation on the worker pool, including offline
 pending work. The ZIP includes sanitized public JSON and hashes originals while writing; it excludes
 local paths and synchronization internals. Desktop output is atomic. Android stages the archive

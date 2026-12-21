@@ -1,7 +1,7 @@
 # Field workflow
 
 The interface is Portuguese. The workflows below describe the current source, including the editable
-checklist-v10 rules. Detailed shared rules are in the
+checklist-v11 rules. Detailed shared rules are in the
 [report contract](../../Common/docs/report-contract.md).
 
 ## Find a task
@@ -117,7 +117,9 @@ SEG.07, SITE.06, QVE.14, EST.18, MAN.24, CARG.07 and FIN.03 are optional observa
 them empty does not block completion. MAN.13 and MAN.14 need a photograph when applicable; N/A exempts the photograph but requires an observation. A video does
 not satisfy a required photograph.
 MAN.16–20 also require a photograph for OK and NOK; N/A requires an observation and exempts
-the photograph. Existing drafts and closed-report correction copies upgrade to v10. In v7 reports the old current reading and its evidence move to MAN.13. Confirm the configured delay and measured trip time before submitting. The server keeps the closed original until it accepts the replacement.
+the photograph. Existing drafts and closed-report correction copies upgrade to v11.
+EST.06 and CARG.05 remain active in commissioning. Preventive and corrective upgrades keep
+those rows in **ANT - Registos anteriores**. In v7 reports the old current reading and its evidence move to MAN.13. Confirm the configured delay and measured trip time before submitting. The server keeps the closed original until it accepts the replacement.
 
 The application validates closure locally; the server validates again after synchronization. A
 report marked closed locally can still have pending upload work. Confirm the synchronization state
@@ -287,7 +289,11 @@ contract, it retains a suspension marker with the local answers and evidence, in
 Other contracts continue synchronizing. The report displays the reason; after administrative recovery,
 refresh/synchronize the contract list to lift the suspension and send the preserved work.
 
-Drafts, closed reports and PDF/ZIP exports use `ID_Contrato`. The PDF and JSON inside the
+For preventive work, the suggested PDF/ZIP name uses `ID_Contrato`. Current exports use the
+latest available contract and station identification. Offline exports use local data. Export
+again online to include a recent rename. A historical revision retains its own identification.
+Two consecutive photographs of a question can share a PDF row, each with a separate caption.
+The PDF and JSON inside the
 ZIP share that name, and the original evidence filenames include the same prefix plus the
 evidence ID. Spaces and characters that cannot appear in filenames become hyphens. Intervention
 dates appear separately in the catalogue and inside the report.

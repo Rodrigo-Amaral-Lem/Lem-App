@@ -35,6 +35,9 @@ report = {'id':'test', 'revision':2, 'status':'closed', 'technician':'Técnico d
         'contract': {'name':'2026_2ºS_Cliente_TRE', 'company':'Cliente de exemplo'}},
     'template': {'version': 7, 'sections': [
         {'id':'EST','title':'EST — Equipamento','items':[{'id':'EST.01','label':'Verificar o estado do equipamento','kind':'status'}]},
+        {'id':'QVE','title':'QVE — Quadro elétrico','items':[
+            {'id':'QVE.02','label':'Botão de emergência / Emergency stop','kind':'status'},
+            {'id':'QVE.03','label':'Proteções','kind':'status'}]},
         {'id':'MAN','title':'MAN — Medições','items':[{'id':'MAN.04','label':'Tensão entre fases (360-440 V)','kind':'text'},
             {'id':'MAN.11','label':'Calibre configurado','kind':'text'},
             {'id':'MAN.12','label':'Intensidade de disparo medida','kind':'text'},
@@ -48,13 +51,36 @@ report = {'id':'test', 'revision':2, 'status':'closed', 'technician':'Técnico d
         'MAN.12':{'value':'315','assessment':'NOK','notes':'Valor de intensidade de disparo diferencial fora do calibre configurado'},
         'MAN.18':{'value':'167','assessment':'NOK','notes':'Valor de terra de proteção elevado'}, 'FIN.03':{'notes':('Observações com acentuação e texto longo. ' * 90) + ' FIM DO TEXTO'}}},
     'photos':[{'id':'photo','checkpoint':'EST.01','mime':'image/png','path':photo_path.as_uri()}]}
+# Test paired portrait evidence, a mixed row and an unpaired final photo.
+photos = [photo]
+for index, (checkpoint, size, color) in enumerate([
+    ('QVE.02', (300, 400), '#ad4734'), ('QVE.02', (300, 400), '#448165'),
+    ('QVE.03', (400, 300), '#d99124'), ('QVE.03', (300, 400), '#4965a3'),
+    ('QVE.03', (400, 200), '#946195'),
+]):
+    path = output / f'photo-{index}.png'
+    Image.new('RGB', size, color).save(path)
+    photos.append(SimpleNamespace(id=path.stem, checkpoint=checkpoint, mime='image/png', data=path.read_bytes()))
+    report['photos'].append(dict(id=path.stem, checkpoint=checkpoint, mime='image/png', path=path.as_uri()))
+
+
+def evidence_positions(reader):
+    positions = []
+    for number, page in enumerate(reader.pages[1:], 2):
+        def collect(operator, operands, matrix, text_matrix):
+            if operator == b'Do':
+                positions.append((number, *matrix))
+        page.extract_text(visitor_operand_before=collect)
+    return positions
+
+
 env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get('LEM_NATIVE_PDF_PLATFORM','offscreen'), QT_QUICK_BACKEND='software', QT_FORCE_STDERR_LOGGING='1')
 for issuer in ('Lem','CSMTEC'):
     report['presentation'] = {'issuer':issuer,'revision':1,'client_logos':selection(['APS','Galp'])}
     manifest = output / (issuer + '.json')
     manifest.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
     server_pdf, native_pdf = output / (issuer + '-server.pdf'), output / (issuer + '-app.pdf')
-    server_pdf.write_bytes(build_pdf(report, [photo]))
+    server_pdf.write_bytes(build_pdf(report, photos))
     subprocess.run([str(native), str(manifest), str(native_pdf)], env=env, check=True)
     server_reader, native_reader = PdfReader(server_pdf), PdfReader(native_pdf)
     assert len(server_reader.pages) == len(native_reader.pages)
@@ -85,4 +111,17 @@ for issuer in ('Lem','CSMTEC'):
             # at a few glyph-edge pixels. Geometry is checked exactly above.
             maximum = max(high for low, high in difference.getextrema())
             assert maximum <= 16 and max(ImageStat.Stat(difference).mean) < 0.01, (issuer, server_image.name, maximum)
+    assert exported_text.count('Evidência QVE.02') == 2
+    assert exported_text.count('Evidência QVE.03') == 3
+    positions = evidence_positions(server_reader)
+    assert len(positions) == 6, positions
+    for page_number, page in enumerate(server_reader.pages, 1):
+        captions = page.extract_text().count('Evidência ')
+        assert captions == sum(row[0] == page_number for row in positions)
+    for first, second in ((positions[1], positions[2]), (positions[3], positions[4])):
+        # Qt places images by their lower left corner in PDF coordinates.
+        assert first[0] == second[0] and abs(first[6] + first[4] - second[6] - second[4]) < 0.01, positions
+        assert first[5] + first[1] < second[5] and second[5] + second[1] <= 560.01, positions
+    for position, aspect in zip(positions, (1.5, 0.75, 0.75, 4 / 3, 0.75, 2)):
+        assert abs(position[1] / position[4] - aspect) < 0.001, position
     print(f'PASS {issuer}: {len(pages)} pages, identical text and drawing coordinates; visual difference < 0.01/255 average')

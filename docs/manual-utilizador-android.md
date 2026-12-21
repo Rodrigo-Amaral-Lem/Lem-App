@@ -1,6 +1,6 @@
 # Manual de utilização da app Lem para Android
 
-Android · Versão 0.19.2 · Edição 2.43 · 16 de dezembro de 2026
+Android · Versão 0.22.0 · Edição 2.44 · 21 de dezembro de 2026
 
 Versão de leitura e impressão: [manual-utilizador-android.pdf](manual-utilizador-android.pdf).
 
@@ -20,7 +20,7 @@ Este manual acompanha a utilização da app Lem, desde a entrada na conta até �
 
 Na interface, o relatório de intervenção é designado por **report**. Neste manual, as expressões a negrito identificam botões, opções ou estados da app. Utilize o toque para selecionar opções e deslize o dedo para percorrer as perguntas. O botão de retrocesso do sistema permite regressar ao ecrã anterior quando aplicável.
 
-Esta edição descreve a versão integrada da app e o formulário de manutenção v10. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
+Esta edição descreve a versão integrada da app e o formulário de manutenção v11. Relatórios antigos ou fechados podem apresentar perguntas diferentes. As capturas utilizam dados fictícios. A disposição varia com o tamanho do ecrã e o sistema operativo. As capturas mostram a app num emulador Android, em orientação vertical.
 
 Este documento explica a aplicação. Os ensaios elétricos e os procedimentos de segurança seguem as instruções técnicas da Lem e devem ser realizados por pessoal qualificado.
 
@@ -344,13 +344,13 @@ A app permite reutilizar dados de **outro carregador do mesmo contrato**. Confir
 | Copiar QVE de outro carregador… | Todo o grupo QVE, incluindo QVE.14, com respostas, observações e fotografias/vídeos associados. |
 | Copiar Medições de outro carregador… | MAN.04 a MAN.10 e MAN.20, com observações e evidências. A app volta a avaliar a resistência de terra com o valor de MAN.11 do destino. |
 
-1. No relatório de destino, abra o grupo **QVE** ou **MAN** e utilize a opção de cópia correspondente.
+1. No relatório de destino, abra o grupo **QVE** ou **MAN** e escolha o botão violeta de cópia.
 
 2. Abra a lista de origem pela seta. Os IDs com o mesmo prefixo e números mais próximos aparecem primeiro. Confira o carregador, o estado, a data e os códigos que serão substituídos.
 
 3. Escolha **Copiar** para substituir o QVE ou as medições indicadas. A origem fica intacta. Se as perguntas dos dois grupos forem incompatíveis, a app conserva o destino. Para desistir antes da cópia, escolha **Cancelar**.
 
-4. Aguarde o resultado da operação e reveja os valores, as observações e as evidências no destino. Complete ou corrija o que não se aplica.
+4. Aguarde o resultado da operação e reveja os valores, as observações e as evidências no destino. Complete ou corrija o que não se aplica. Depois de copiar as medições, pode preencher **MAN.13** sem voltar a **MAN.11**.
 
 ### Copiar QVE e medições de origens diferentes
 
@@ -364,7 +364,7 @@ Pode ser necessária Internet para descarregar evidências da origem. Se ocorrer
 
 ## 09 Rever e concluir a intervenção
 
-1. **Abra a revisão.** No rodapé do relatório, escolha **Rever report** ou **Rever**. A lista indica os itens por validar. Em ecrãs baixos, percorra a lista e use **Abrir item** para ir à pergunta ou **Voltar ao report** para sair da revisão.
+1. **Abra a revisão.** No rodapé do relatório, escolha **Rever report** ou **Rever**. A lista indica os itens por validar, incluindo observações demasiado longas. Em ecrãs baixos, percorra a lista e use **Abrir item** para ir à pergunta ou **Voltar ao report** para sair da revisão.
 
 2. **Corrija cada pendência.** Escolha **Abrir item** para regressar à pergunta. Preencha a resposta ou leitura, a observação exigida e a fotografia em falta.
 
@@ -374,7 +374,7 @@ Pode ser necessária Internet para descarregar evidências da origem. Se ocorrer
 
 ### Pendências que merecem atenção
 
-**NOK:** exige uma observação. **N/A:** exige motivo em SEG.01, SEG.02, SEG.04; SITE.02 a SITE.04; QVE.02, QVE.04, QVE.09 a QVE.12; EST.01, EST.15, EST.16, EST.17; MAN.13 a MAN.20, MAN.22, MAN.23; cada ensaio CARG.01 e CARG.05. **MAN.02:** N/A não exige observação. **MAN.13 e MAN.14:** N/A exige motivo, mas dispensa fotografia. Em SEG.02 a SEG.06, o campo obrigatório aparece automaticamente, sem botão de observação.
+**NOK:** exige uma observação. **N/A:** exige motivo em SEG.01, SEG.02, SEG.04; SITE.02 a SITE.04; QVE.02, QVE.04, QVE.09 a QVE.12; EST.01, EST.15, EST.16, EST.17; MAN.13 a MAN.20, MAN.22, MAN.23; cada ensaio CARG.01 e, no comissionamento, CARG.05. **MAN.02:** N/A não exige observação. **MAN.13 e MAN.14:** N/A exige motivo, mas dispensa fotografia. Em SEG.02 a SEG.06, o campo obrigatório aparece automaticamente, sem botão de observação.
 
 Uma medição com apenas OK/NOK pode continuar incompleta. Um vídeo, ou uma fotografia colocada noutra pergunta, não resolve uma fotografia obrigatória em falta.
 
@@ -454,6 +454,8 @@ A limpeza não apaga os originais da galeria nem as evidências do servidor. Tra
 
 O código que vê corresponde ao formulário guardado. Pode ser diferente da chave permanente usada nos nomes e caminhos do ZIP. Consulte o formulário incluído no ZIP para os relacionar.
 
+Nas preventivas e corretivas, **EST.06** e **CARG.05** passaram para o histórico. No comissionamento, ambas continuam ativas.
+
 Em **ANT - Registos anteriores**, pode consultar perguntas retiradas do formulário, mesmo que estivessem em branco ou tivessem apenas anexos. As respostas e evidências são só de leitura e ficam fora da contagem e da validação. Uma nova pergunta pode usar o mesmo número sem herdar a resposta anterior. A correção, comparação e restauração de revisões estão disponíveis para administradores na aplicação de computador.
 
 ### Guardar uma cópia para consulta ou entrega
@@ -469,7 +471,13 @@ Em **ANT - Registos anteriores**, pode consultar perguntas retiradas do formulá
 | PDF | A capa contém os logótipos e a identificação. A primeira pergunta começa na página 2, também no PDF dentro do ZIP. Os dados de identificação que excedam a capa aparecem no fim. Os vídeos não são reproduzidos no PDF. |
 | ZIP | Inclui o PDF, os dados do relatório e as fotografias/vídeos originais organizados por pergunta. Utilize-o quando a entrega exigir os ficheiros originais. |
 
-O nome dos ficheiros junta o ID do carregador e o nome do contrato no formato **ID_Contrato**. Fotografias e vídeos acrescentam o seu identificador. As datas constam do relatório.
+### Que dados aparecem na exportação?
+
+Se corrigiu o nome do contrato, a morada ou os dados do equipamento, volte a exportar com ligação ao servidor. O PDF e o ZIP do relatório atual usam a identificação atualizada. Nas preventivas, o nome sugerido segue o formato **ID_Contrato**. Uma revisão escolhida no histórico conserva a identificação dessa revisão.
+
+Sem rede, a app usa os dados disponíveis no dispositivo. A exportação mantém as respostas, o técnico, as datas e as assinaturas guardadas. Os ficheiros já entregues ficam como estavam.
+
+No PDF, duas fotografias seguidas da mesma pergunta aparecem lado a lado quando há espaço. Cada uma tem a sua legenda. O ZIP mantém os ficheiros originais.
 
 **PDF e ZIP sem rede:** são gerados no dispositivo se o relatório estiver fechado e tiver todas as evidências locais. Se faltarem ficheiros, a exportação usa o servidor e exige ligação, sessão iniciada e relatório sincronizado. Com ligação, a app confirma se o relatório foi substituído ou apagado antes de exportar. Num relatório corrigido que conserve uma assinatura antiga, o PDF identifica-a como **Assinatura histórica** e apresenta o nome e a data quando disponíveis. Confirme o conteúdo antes de o entregar.
 
@@ -518,9 +526,9 @@ A eliminação permanente de um relatório no servidor não é revertida por uma
 | SEG | SEG.01 |
 | SITE | SITE.02 a SITE.04 |
 | QVE | QVE.01 e QVE.04 |
-| EST | EST.01, EST.05, EST.06, EST.13 e EST.16 |
+| EST | EST.01, EST.05, EST.13 e EST.16. No comissionamento, também EST.06. |
 | MAN | MAN.04 a MAN.10, MAN.13, MAN.14, MAN.16 a MAN.20 e MAN.23 |
-| CARG | Cada ensaio CARG.01 de conector e CARG.05 |
+| CARG | Cada ensaio CARG.01 de conector. No comissionamento, também CARG.05. |
 | FIN | FIN.01 |
 
 N/A dispensa a fotografia, incluindo em **MAN.13 e MAN.14**, mas pode exigir uma observação. Consulte os itens e motivos da secção 9. A revisão aplica as regras do relatório aberto.
@@ -622,7 +630,7 @@ Esta referência abrange todos os campos do formulário atual. A secção 5 deta
 | **EST.03** — Indique o modelo completo do carregador | Escreva o modelo completo. | Texto obrigatório. Fotografias e vídeos opcionais. |
 | **EST.04** — Indique o(s) número(s) de série do carregador (e dispensers, caso aplicável) | Registe os números de série do carregador e dos dispensers aplicáveis. | Texto obrigatório. Fotografias e vídeos opcionais. |
 | **EST.05** — Fotografia da chapa de características | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia obrigatória quando aplicável. |
-| **EST.06** — Verifique o ID da estação | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia obrigatória quando aplicável. |
+| **EST.06** (só comissionamento) — Verifique o ID da estação | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia obrigatória quando aplicável. |
 | **EST.07** — Revisão do grau de proteção IP (bucins de cabos de borracha ou espuma em boas condições?) | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia opcional. |
 | **EST.08** — Verifique a inexistência de condensação ou água no ecrã ou interior do carregador | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia opcional. |
 | **EST.09** — Verifique a inexistência de sinais de sobreaquecimento no interior do carregador; utilizar termografia para melhor despiste | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia opcional. |
@@ -693,7 +701,7 @@ No grupo **CARG**, existe um ensaio **CARG.01.xx** por conector, mesmo quando v�
 | --- | --- | --- |
 | **CARG.01.xx** — Teste de carga de cada conector apresentado no relatório | Selecione OK, NOK ou N/A. | N/A: observação obrigatória. Fotografia obrigatória quando aplicável. |
 | **CARG.04** — Verificar funcionamento do leitor RFID | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia opcional. |
-| **CARG.05** — Verifique o correto funcionamento dos meters no carregador - tire fotografias | Selecione OK, NOK ou N/A. | N/A: observação obrigatória. Fotografia obrigatória quando aplicável. |
+| **CARG.05** (só comissionamento) — Verifique o correto funcionamento dos meters no carregador - tire fotografias | Selecione OK, NOK ou N/A. | N/A: observação obrigatória. Fotografia obrigatória quando aplicável. |
 | **CARG.06** — Verifique o funcionamento das luzes e ventiladores | Selecione OK, NOK ou N/A. | N/A: observação opcional. Fotografia opcional. |
 | **CARG.07** — Observações gerais dos ensaios de carregamento | Observações, fotografias e vídeos opcionais. Pode ficar vazio. | Sem OK/NOK/N/A. |
 

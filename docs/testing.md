@@ -371,7 +371,14 @@ password fields on accept/cancel. It uses a mock backend; the native/API cases e
 
 ## Checklist v8 and administrative recovery
 
-Exercise MAN.12 and MAN.14 in portrait, landscape and a narrow Android layout. Check that blank and zero settings display as Instantâneo, with 300 ms accepted and 301 ms rejected. Test selective at 129, 130, 500 and 501 ms. Cover override persistence and invalidation on custom limits, the unavailable reading, six-digit milliseconds, invalid decimal input, photographs and editing an automatic observation. Correct a closed v7, v8 or v9 report on desktop. Compare the accepted PDF, ZIP, JSON and original media, including the cover and first question. For v7, verify that the old current and photographs move to MAN.13. Exercise the route planner with ordered IDs, an intermediate stop and an overnight stay. Test corrections and review after order and location edits. See the [server test cases](../../Server/docs/testing.md#work-order-routes-and-checklist-v10).
+Exercise MAN.12 and MAN.14 in portrait, landscape and a narrow Android layout. Check that blank and zero settings display as Instantâneo, with 300 ms accepted and 301 ms rejected. Test selective at 129, 130, 500 and 501 ms. Cover override persistence and invalidation on custom limits, the unavailable reading, six-digit milliseconds, invalid decimal input, photographs and editing an automatic observation. Correct a closed v7, v8 or v9 report on desktop. Compare the accepted PDF, ZIP, JSON and original media, including the cover and first question. For v7, verify that the old current and photographs move to MAN.13. Exercise the route planner with ordered IDs, an intermediate stop and an overnight stay. Test corrections and review after order and location edits. See the [server test cases](../../Server/docs/testing.md#work-order-routes-and-checklist-v11).
+
+Run `contract-export` and `test_offline_sync.py` after renaming a contract and editing a
+station. Check the directory, summary, PDF/ZIP names, cleared fields, accented names and
+historical revision. Use `test_pdf_parity.py` for both issuers, paired photos and captions.
+In preventive and corrective reports, verify that EST.06 and CARG.05 migrate to history.
+Keep both active in commissioning. Check the violet copy actions, focus on MAN.13 after
+copying measurements, and **Rever** with the bottom bar partly visible.
 
 ## Checklist v7 regressions
 

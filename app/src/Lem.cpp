@@ -3104,9 +3104,68 @@ void Lem::finish() {
     if (!m_token.isEmpty())
         sync();
 }
+
+static QJsonObject exportCharger(const QJsonObject &row) {
+    if (!row["details"].isObject() || row["external_id"].toString().isEmpty()) return {};
+    auto details = row["details"].toObject();
+    details["external_id"] = row["external_id"];
+    details["station_id"] = row["station_id"];
+    return details;
+}
+
+// Only the generated document follows catalogue edits. The stored visit is
+// still needed for sync, signed answers, recovery and historical revisions.
+QJsonObject Lem::exportDocument(QJsonObject report, QJsonObject identity) const {
+    const auto cid = report["contract_id"].toString();
+    const auto member = report["charger_id"].toString();
+    if (!identity.contains("contract") && !cid.isEmpty()) {
+        for (const auto value : m_contracts) {
+            const auto scope = value.toObject();
+            if (scope["id"] != cid) continue;
+            const auto job = scope["intervention"].toObject();
+            if (!job.isEmpty()) {
+                identity["contract"] = job["contract"];
+            } else if (!report["snapshot"].toObject().contains("intervention")) {
+                QJsonObject contract;
+                for (const auto key : {"name", "company", "year", "semester", "kind"})
+                    if (scope.contains(key)) contract[key] = scope[key];
+                identity["contract"] = contract;
+            }
+            break;
+        }
+    }
+    if (!identity.contains("charger") && !member.isEmpty() && !cid.isEmpty()) {
+        const auto catalogue = cid == m_contract && !m_chargers.isEmpty() ? m_chargers : m_catalogues[cid].toArray();
+        for (const auto value : catalogue) {
+            const auto row = value.toObject();
+            if (row["id"] != member || row["contract_id"].toString(cid) != cid) continue;
+            identity["charger"] = exportCharger(row);
+            break;
+        }
+    }
+    auto snapshot = report["snapshot"].toObject();
+    if (identity.value("contract").isNull()) {
+        snapshot["contract"] = QJsonValue::Null;
+    } else if (identity.value("contract").isObject()) {
+        auto contract = snapshot["contract"].toObject();
+        const auto current = identity["contract"].toObject();
+        for (auto it = current.begin(); it != current.end(); ++it) contract[it.key()] = it.value();
+        snapshot["contract"] = contract;
+    }
+    // A complete catalogue row also reflects fields that have been cleared.
+    const auto charger = identity.value("charger").toObject();
+    if (!charger["external_id"].toString().isEmpty()) snapshot["charger"] = charger;
+    const auto technician = identity.value("technician").toString();
+    if (!technician.isEmpty()) report["technician"] = technician;
+    report["snapshot"] = snapshot;
+    report["identifier"] = ReportNaming::identifier(report);
+    return report;
+}
+
 QString Lem::defaultExport(QString kind) const {
+    const auto report = kind == "recovery" ? m_current : exportDocument(withContractPresentation(m_current));
     return QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
-                               "/" + ReportNaming::identifier(m_current) +
+                               "/" + ReportNaming::identifier(report) +
                                (kind == "pdf" ? ".pdf" : kind == "recovery" ? "_recuperacao.zip" : ".zip"))
         .toString();
 }
@@ -3207,11 +3266,14 @@ void Lem::exportReport(QString kind, QUrl target) {
     // an administrator correction. Read identity, evidence and style together.
     m_busy = true;
     status("A confirmar o relatório e o formato do contrato…");
-    const auto path = serverReport ? "/api/reports/" + rid : "/api/contracts/" + cid + "/presentation";
+    const auto path = serverReport ? "/api/reports/" + rid + "?include_identity=true"
+                                   : "/api/contracts/" + cid + "/presentation?include_identity=true&charger_id=" +
+                                         QString::fromLatin1(QUrl::toPercentEncoding(report["charger_id"].toString()));
     request("GET", path, {}, [this, rid, cid, serverReport, kind, target](QByteArray bytes) {
         m_busy = false;
         if (m_current["id"] != rid) { emit changed(); return; }
-        const auto received = QJsonDocument::fromJson(bytes).object();
+        auto received = QJsonDocument::fromJson(bytes).object();
+        auto identity = received.take("export_identity").toObject();
         const auto style = serverReport ? received["presentation"].toObject() : received;
         const auto resolved = serverReport ? received["contract_id"].toString() : cid;
         if (resolved.isEmpty() || (!cid.isEmpty() && cid != resolved) ||
@@ -3235,7 +3297,12 @@ void Lem::exportReport(QString kind, QUrl target) {
         m_reports[rid] = m_current;
         if (m_pendingEdits.contains(rid)) m_pendingEdits[rid] = m_current;
         receiveContractPresentation(resolved, style);
-        if (persist()) exportPreparedReport(kind, target);
+        if (serverReport) {
+            identity["technician"] = received["technician"];
+            const auto update = exportCharger(received.value("station_update").toObject());
+            if (!identity.contains("charger") && !update.isEmpty()) identity["charger"] = update;
+        }
+        if (persist()) exportPreparedReport(kind, target, identity);
     }, "application/json", [this, rid, cid, kind, target](int code, QString detail) {
         m_busy = false;
         if (m_current["id"] != rid) { emit changed(); return; }
@@ -3256,12 +3323,13 @@ void Lem::exportReport(QString kind, QUrl target) {
     });
 }
 
-void Lem::exportPreparedReport(QString kind, QUrl target) {
+void Lem::exportPreparedReport(QString kind, QUrl target, QJsonObject identity) {
     if (!prepareExport(kind)) return;
     if (kind == "recovery" || ((kind == "pdf" || kind == "bundle") && ReportPdf::validate(m_current).isEmpty())) {
         if (!flushEdits())
             return;
         auto report = withContractPresentation(m_current);
+        if (kind != "recovery") report = exportDocument(report, identity);
         if (report["technician"].toString().isEmpty() && report["owner_id"] == m_user["id"])
             report["technician"] = m_user["name"];
         if (report["technician"].toString().isEmpty())
@@ -3418,13 +3486,13 @@ void Lem::exportContract(QString cid, QString kind, QUrl directory) {
         !QFileInfo(directory.toLocalFile()).isDir()) {
         status("Escolha um contrato ativo e uma pasta local para exportar."); return;
     }
-    QTemporaryDir output(QDir(directory.toLocalFile()).filePath(
-        ReportNaming::component(name, "Contrato", 40) + (kind == "pdf" ? "_PDF_" : "_ZIP_") + "XXXXXX"));
-    if (!output.isValid()) { status("Não foi possível criar a pasta de exportação."); return; }
-    output.setAutoRemove(false); // Completed files survive cancellation, failures and app restarts.
     auto job = QSharedPointer<ContractExportJob>::create();
-    job->contractId = cid; job->contractName = name; job->kind = kind; job->directory = output.path();
-    job->token = m_token; job->server = m_server; m_contractExportJob = job;
+    job->contractId = cid;
+    job->contractName = name;
+    job->kind = kind;
+    job->token = m_token;
+    job->server = m_server;
+    m_contractExportJob = job;
     // Capture pending closures before requesting the catalogue. A sync ACK can
     // clear dirty while that older catalogue still lists the report as a draft.
     for (const auto value : m_reports) {
@@ -3439,21 +3507,36 @@ void Lem::exportContract(QString cid, QString kind, QUrl directory) {
     auto fail = [this, job](int, QString detail) {
         if (m_contractExportJob == job) finishContractExport(detail.left(500));
     };
-    auto reply = request("GET", "/api/contracts/" + cid + "/presentation", {},
-        [this, job, fail](QByteArray data) {
+    auto reply = request("GET", "/api/contracts/" + cid + "/presentation?include_identity=true", {},
+        [this, job, fail, directory](QByteArray data) {
             if (job->cancelled) { finishContractExport(); return; }
             job->presentation = QJsonDocument::fromJson(data).object();
             if (job->presentation["issuer"] != "Lem" && job->presentation["issuer"] != "CSMTEC") {
                 finishContractExport("Formato do contrato inválido."); return;
             }
+            job->identity = job->presentation.take("export_identity").toObject();
+            job->contractName = job->identity.value("contract").toObject().value("name").toString(job->contractName);
+            const auto prefix = ReportNaming::component(job->contractName, "Contrato", 40);
+            const auto suffix = job->kind == "pdf" ? "_PDF_XXXXXX" : "_ZIP_XXXXXX";
+            QTemporaryDir output(QDir(directory.toLocalFile()).filePath(prefix + suffix));
+            if (!output.isValid()) {
+                finishContractExport("Não foi possível criar a pasta de exportação.");
+                return;
+            }
+            output.setAutoRemove(false); // Completed files survive cancellation, failures and app restarts.
+            job->directory = output.path();
             auto reply = request("GET", "/api/contracts/" + job->contractId + "/chargers?include_detached=true", {},
                 [this, job](QByteArray data) {
                     if (job->cancelled) { finishContractExport(); return; }
                     const auto doc = QJsonDocument::fromJson(data);
                     if (!doc.isArray()) { finishContractExport("Lista de reports inválida."); return; }
                     QSet<QString> included;
-                    for (const auto row : doc.array()) {
-                        for (const auto value : row.toObject()["reports"].toArray()) {
+                    for (const auto entry : doc.array()) {
+                        const auto row = entry.toObject();
+                        if (row["contract_id"].toString(job->contractId) != job->contractId) continue;
+                        const auto member = row["id"].toString();
+                        if (!member.isEmpty()) job->chargers[member] = exportCharger(row);
+                        for (const auto value : row["reports"].toArray()) {
                             const auto report = value.toObject(); const auto id = report["id"].toString();
                             if (report["status"] != "closed" || included.contains(id)) continue;
                             if (!SafeStorage::component(id)) { finishContractExport("Identificação de report inválida."); return; }
@@ -3538,6 +3621,10 @@ void Lem::nextContractExport() {
 void Lem::renderContractExport(QJsonObject report, bool localOnly) {
     const auto job = m_contractExportJob; if (!job) return;
     if (job->cancelled) { finishContractExport(); return; }
+    auto identity = job->identity;
+    const auto charger = job->chargers.value(report["charger_id"].toString()).toObject();
+    if (!charger.isEmpty()) identity["charger"] = charger;
+    report = exportDocument(report, identity);
     const auto problem = ReportPdf::validate(report);
     if (!problem.isEmpty()) {
         if (localOnly) completeContractExportItem(report["id"].toString(), ReportNaming::identifier(report), {}, problem, "local");
@@ -3617,6 +3704,11 @@ void Lem::finishContractExport(QString detail) {
     updateContractExportState(message);
     m_contractExportState["active"] = false;
     m_contractExportState["state"] = partial ? "interrupted" : job->failed ? "partial" : "complete";
+    if (job->directory.isEmpty()) {
+        m_contractExportJob.clear();
+        emit changed();
+        return;
+    }
     QJsonArray remaining;
     for (int i = job->index; i < job->queue.size(); ++i) remaining.append(job->queue[i].toObject()["id"]);
     QJsonObject summary{{"contract_id", job->contractId}, {"kind", job->kind}, {"message", message},

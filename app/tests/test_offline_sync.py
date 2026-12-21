@@ -349,7 +349,7 @@ async def delay_put(request, call_next):
                         assert (folder / marker).is_file()
                         if crash_put == "incomplete":
                             assert (folder / "incomplete").is_file()
-                        auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.21.0")}
+                        auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.22.0")}
                         login = client.post(URL + "/api/login", headers=auth,
                                             json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
                         auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
@@ -364,9 +364,23 @@ async def delay_put(request, call_next):
                         check_delete_ack(client, run_native, args, folder)
                         return
                     assert run_native(*args, "--retry-import") == 0
+                    renamed = '2026_1ºS_Âncora_Field'
+                    directory, = branding_output.glob(renamed + '_ZIP_*')
+                    summary = json.loads((directory / 'resumo-exportacao.json').read_text(encoding='utf-8'))
+                    assert any(row['source'] == 'local' for row in summary['results'])
+                    for row in summary['results']:
+                        assert row['identifier'].endswith('_' + renamed)
+                        with ZipFile(directory / row['file']) as archive:
+                            document = json.loads(archive.read(row['identifier'] + '.json'))
+                            assert document['snapshot']['contract']['name'] == renamed
+                            pdf = PdfReader(BytesIO(archive.read(row['identifier'] + '.pdf')))
+                            assert pdf.metadata.title == row['identifier']
+                            assert renamed in pdf.pages[0].extract_text()
+                    print("PASS: closed reports exported with the current name after a remote contract edit")
                     for name in ('legacy', 'legacy-admin'):
                         direct = PdfReader(branding_output / (name + '.pdf'))
                         assert 'CSMTEC' in direct.pages[0].extract_text()
+                        assert renamed in direct.pages[0].extract_text()
                         with ZipFile(branding_output / (name + '.zip')) as archive:
                             report = json.loads(archive.read(next(name for name in archive.namelist() if name.endswith(".json"))))
                             assert report['presentation']['issuer'] == 'CSMTEC'
@@ -419,7 +433,7 @@ def check_delete_ack(client, run_native, args, folder):
     state = ("--state", str(folder))
     first = run_native(*args, *state, "--delete-ack")
     url = URL
-    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.21.0")}
+    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.22.0")}
     login = client.post(url + "/api/login", headers=auth,
                         json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
     auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
