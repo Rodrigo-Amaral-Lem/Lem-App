@@ -66,6 +66,7 @@ values = {
     "sessionPending": False,
     "busy": False,
     "copyingGroup": "",
+    "queuedCopyGroup": "",
     "attachingFiles": False,
     "syncing": False,
     "downloadingPhotos": False,
@@ -108,6 +109,9 @@ values = {
     "importPreview": {},
 }
 values["photosByCheckpoint"] = {}
+values["reviewTextIssues"] = {}
+values["reviewEvidenceIssues"] = {}
+values["reviewingEvidence"] = False
 attrs = {"excelImported": Signal(str), "currentChanged": Signal(), "photosChanged": Signal(), "changed": Signal(), "chargersChanged": Signal(), "operationChanged": Signal(), "compatibilityChanged": Signal()}
 for name, value in values.items():
     typ = (
@@ -834,7 +838,79 @@ def run_tests():
         lem.changed.emit()
         QTest.qWait(50)
         assert js("pendingItems().length") == 0, js("JSON.stringify(pendingItems())")
+        # Selective mode is a valid setting even though MAN.12 also accepts
+        # milliseconds. A zero current in MAN.11 must still block completion.
+        values["current"]["template"] = {"version": 11}
+        js('selectSection(4)')
+        QTest.qWait(60)
+        setting = find_visual(w.contentItem(), "checkpoint_MAN.12")
+        for mode, value in (("I", "0 ms"), ("S", "Seletivo")):
+            button = find_visual(setting, "tripMode_" + mode)
+            assert button.isVisible() and button.isEnabled()
+            assert QMetaObject.invokeMethod(button, "clicked", Qt.ConnectionType.DirectConnection)
+            QTest.qWait(50)
+            assert values["current"]["payload"]["answers"]["MAN.12"]["value"] == value
+            assert js("pendingItems().length") == 0, js("JSON.stringify(pendingItems())")
+        lem.answer("MAN.11", "000 mA", "")
+        QTest.qWait(40)
+        assert find_visual(w.contentItem(), "integerError_MAN.11").isVisible()
         trigger("reviewReportButton")
+        assert js("pendingItems().length === 1 && pendingItems()[0].id === 'MAN.11'")
+        assert "superior a zero" in js("pendingItems()[0].issues")
+        assert not find_visual(w.contentItem(), "finishReportButton").isEnabled()
+        trigger("reviewJump_MAN.11")
+        lem.answer("MAN.11", "30 mA", "")
+        QTest.qWait(40)
+        assert not find_visual(w.contentItem(), "integerError_MAN.11").isVisible()
+        js(f"selectSection({est_index})")
+        QTest.qWait(50)
+
+        # Native field-integrity tests cover the limits. Here the mock supplies
+        # the same issue map, including a question with missing evidence too.
+        original = "Ação Âmbar\nEnglish text"
+        lem.answer("EST.18", "", original)
+        values["reviewTextIssues"] = {"EST.18": "A observação excede o limite."}
+        values["reviewEvidenceIssues"] = {"EST.18": "Falta o original."}
+        lem.changed.emit()
+        trigger("allGroupsButton")
+        assert js(f"groupMissing(lem.sections[{est_index}])") == 1
+        js("groupDialog.close()")
+        QTest.qWait(50)
+        trigger("reviewReportButton")
+        assert js("pendingItems().length === 1 && pendingItems()[0].id === 'EST.18'")
+        assert "observação" in js("pendingItems()[0].issues")
+        assert "original" in js("pendingItems()[0].issues")
+        values["reviewEvidenceIssues"] = {}
+        lem.changed.emit()
+        assert not find_visual(w.contentItem(), "finishReportButton").isEnabled()
+        trigger("reviewJump_EST.18")
+        assert find_visual(w.contentItem(), "notes_EST.18").property("text") == original
+        values["reviewTextIssues"] = {}
+        lem.answer("EST.18", "", "Revisto / Checked")
+        trigger("allGroupsButton")
+        assert js(f"groupMissing(lem.sections[{est_index}])") == 0
+        js("groupDialog.close()")
+        QTest.qWait(50)
+        trigger("reviewReportButton")
+        assert js("pendingItems().length") == 0
+        # The answer checklist is complete, but asynchronous file inspection
+        # can still report a lost original. Its replacement clears the blocker.
+        values["reviewingEvidence"] = True
+        lem.changed.emit()
+        QTest.qWait(40)
+        assert not find_visual(w.contentItem(), "finishReportButton").isEnabled()
+        assert "verificar" in find_visual(w.contentItem(), "reviewSummary").property("text")
+        values["reviewEvidenceIssues"] = {"EST.18": "Substitua o vídeo em falta ou incompleto pelo original."}
+        values["reviewingEvidence"] = False
+        lem.changed.emit()
+        QTest.qWait(40)
+        assert js("pendingItems().length === 1 && pendingItems()[0].id === 'EST.18'")
+        assert "vídeo" in js("pendingItems()[0].issues")
+        assert not find_visual(w.contentItem(), "finishReportButton").isEnabled()
+        values["reviewEvidenceIssues"] = {}
+        lem.changed.emit()
+        QTest.qWait(40)
+        assert find_visual(w.contentItem(), "finishReportButton").isEnabled()
         trigger("finishReportButton")
         assert finish_calls == [True]
         values["current"]["status"] = "closed"
@@ -987,6 +1063,13 @@ def run_tests():
         js("selectSection(lem.sections.length - 1)")
         QTest.qWait(120)
         assert js("editing") and js("totalItems()") == active_count and js("pendingItems().length") == pending
+        values["reviewEvidenceIssues"] = {"q_blank": "Sincronize o dispositivo de origem."}
+        lem.changed.emit()
+        assert js("pendingItems().length") == pending + 1
+        assert js("pendingItems().find(item => item.id === 'q_blank').code") == "ANT.002"
+        values["reviewEvidenceIssues"] = {}
+        lem.changed.emit()
+        assert js("pendingItems().length") == pending
         # A retired row never requests a photograph, even when the saved
         # definition required one or omitted the optional photo flag entirely.
         for key in ("q_retired", "q_blank"):

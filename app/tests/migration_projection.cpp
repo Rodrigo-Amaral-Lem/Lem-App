@@ -19,7 +19,9 @@ int main(int argc, char **argv) {
         const auto test = value.toObject();
         if (test["operation"] == "connectors") {
             QString failure;
-            projected.append(Checklist::forCharger(test["template"].toObject(), test["details"].toObject(), &failure));
+            const auto form = Checklist::interventionTemplate(test["template"].toObject(),
+                                                               test["kind"].toString(), &failure);
+            projected.append(Checklist::forCharger(form, test["details"].toObject(), &failure));
             if (!failure.isEmpty()) return 5;
         } else projected.append(Checklist::correctedDraft(test));
     }

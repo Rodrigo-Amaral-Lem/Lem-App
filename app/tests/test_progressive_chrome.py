@@ -60,11 +60,41 @@ QTest.touchEvent(w, device).release(0, start - QPoint(0, reverse), w).commit()
 js('reportScroll.cancelFlick()');QTest.qWait(30)
 p=js("chromeProgress");QTest.qWait(250)
 assert abs(js("chromeProgress")-p)<.001
+
+# Stop at the same partial exposures seen after scrolling on Android. A tap
+# on the visible part must open review, never the editor behind the footer.
+review = find_visual(w.contentItem(), "reviewReportButton")
+for exposure in (.95, .63, .42):
+    js(f"chromeReveal={exposure}")
+    QTest.qWait(250)
+    assert abs(js("chromeProgress") - exposure) < .001
+    assert js("appFooter.visible && reportChrome.enabled")
+    assert review.isEnabled(), (exposure, js("appFooter.enabled"))
+    target = review.mapToScene(QPoint(round(review.width() / 2), round(review.height() / 4))).toPoint()
+    assert 0 < target.y() < w.height()
+    offset = js("pageScrollOffset()")
+    QTest.touchEvent(w, device).press(0, target, w).commit()
+    QTest.qWait(40)
+    QTest.touchEvent(w, device).release(0, target, w).commit()
+    QTest.qWait(220)
+    assert js("reviewDialog.visible"), exposure
+    js("reviewDialog.close()")
+    QTest.qWait(220)
+    assert abs(js("pageScrollOffset()") - offset) < 1
+
+values["busy"] = True
+lem.changed.emit()
+assert not review.isEnabled(), "A foreground operation still blocks review"
+values["busy"] = False
+lem.changed.emit()
+assert review.isEnabled()
+
 # Fully hidden panels have no residual fixed band at either viewport edge.
 js('chromeReveal=0');QTest.qWait(250)
 assert js('appFooter.opacity')==0
 assert js('reportChrome.opacity')==0
 assert not js('appFooter.visible')
+assert not review.isEnabled()
 assert not find_visual(w.contentItem(),"syncButton").property("enabled")
 js('reportScroll.contentY=0');QTest.qWait(250)
 assert js('chromeProgress')==1
@@ -76,5 +106,5 @@ for fraction in [1, .5, 0]:
     assert w.grabWindow().save(path)
     print('Preview:',path)
 assert not errors, errors
-print('PASS: touch-proportional reveal, immediate reversal, partial rest, fixed document/scrollbar, flush viewport edges and always-visible top')
+print('PASS: proportional reveal, reversal, partial review taps, busy/hidden guards and fixed document')
 delete(engine)

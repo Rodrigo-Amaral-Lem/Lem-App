@@ -48,7 +48,8 @@ class Writer {
     }
   public:
     explicit Writer(QIODevice &device) : output(device) {}
-    bool add(const QString &name, QIODevice &source, const QString &expectedDigest = {}) {
+    bool add(const QString &name, QIODevice &source, const QString &expectedDigest = {},
+             qint64 expectedSize = 0) {
         const auto encoded = name.toUtf8();
         if (encoded.isEmpty() || encoded.size() > 65535 || entries.size() >= 65535) return false;
         Entry e{encoded, 0xffffffffU, 0, quint32(position)};
@@ -62,6 +63,7 @@ class Writer {
             if (data.isEmpty() || quint64(e.size) + data.size() >= 0xffffffffULL || !write(data)) return false;
             e.crc = crc32(e.crc, data); e.size += data.size(); hash.addData(data);
         }
+        if (expectedSize > 0 && e.size != expectedSize) return false;
         if (!expectedDigest.isEmpty() && QString::fromLatin1(hash.result().toHex()) != expectedDigest) return false;
         e.crc ^= 0xffffffffU;
         QByteArray descriptor; QDataStream d(&descriptor, QIODevice::WriteOnly); d.setByteOrder(QDataStream::LittleEndian);
@@ -159,7 +161,7 @@ inline bool archive(const QJsonObject &report, QIODevice &output, QString *error
         const auto name = folder + checkpoint + "/" + ReportNaming::evidenceFilename(identifier, id, extensions[mime]);
         if (recovery && p["uploaded"].toBool() && !file.exists()) continue;
         if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
-            !zip.add(name, file, p["digest"].toString())) {
+            !zip.add(name, file, p["digest"].toString(), recovery ? 0 : p["size"].toInteger())) {
             const auto code = QuestionIdentity::displayCode(report["template"].toObject(), checkpoint);
             *error = "Não foi possível exportar a evidência " + code + ". Verifique o ficheiro e o espaço disponível.";
             return false;

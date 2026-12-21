@@ -27,6 +27,9 @@ function pattern(id) {
 // while the stored answer retains the canonical value for sync and PDF export.
 function editorText(id, value) {
     if (!digits(id)) return String(value || "");
+    // Preserve incomplete input such as a pasted unit with no number. An
+    // empty time field would look like a valid instantaneous setting.
+    if (format(id, value) === null) return String(value || "");
     if (notApplicable(value) || (id === "MAN.18" && /^(OK|NOK)$/.test(String(value)))) return "";
     return String(value || "").replace(new RegExp("\\s*" + unit(id) + "$", "i"), "");
 }

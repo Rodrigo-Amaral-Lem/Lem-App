@@ -2,11 +2,16 @@
 // Part of LEM. See the accompanying LICENSE for license terms and warranty disclaimer.
 
 #pragma once
+#include "QuestionIdentity.h"
 #include <QByteArray>
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QFileInfo>
+#include <QHash>
 #include <QImageReader>
+#include <QUrl>
+#include <QVariantMap>
 #include <QtEndian>
 #include <cmath>
 
@@ -54,7 +59,48 @@ inline bool completePng(QByteArrayView bytes, bool checkEndChecksum = true) {
     return false;
 }
 
-enum class PhotoUse { Review, Edit };
+// A draft can reach a second device before the original device has uploaded
+// every archived file. Those IDs are absent from photos until the upload, but
+// the originating device can still use its own complete copy while offline.
+inline QVariantMap pendingHistoryIssues(const QJsonObject &report) {
+    QVariantMap issues;
+    const auto schema = report.value("template").toObject();
+    const auto pending = schema.value("pending_v10_media").toObject();
+    if (pending.isEmpty()) return {};
+
+    const auto sizes = schema.value("pending_v10_media_sizes").toObject();
+    const auto history = QuestionIdentity::historicalKeys(schema);
+    QHash<QString, QJsonObject> photos;
+    for (const auto &entry : report.value("photos").toArray()) {
+        const auto photo = entry.toObject();
+        photos.insert(photo.value("id").toString(), photo);
+    }
+    for (auto it = pending.constBegin(); it != pending.constEnd(); ++it) {
+        const auto key = it.value().toString();
+        const auto photo = photos.value(it.key());
+        const auto path = QUrl(photo.value("path").toString()).toLocalFile();
+        const QFileInfo info(path);
+        QFile file(path);
+        const auto recorded = photo.value("size").toInteger();
+        const auto declared = sizes.value(it.key());
+        if (!history.contains(key) || photo.value("checkpoint") != key ||
+            !info.isFile() || info.isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
+            (recorded > 0 && file.size() != recorded) ||
+            (!declared.isUndefined() && file.size() != declared.toInteger())) {
+            issues.insert(key, QStringLiteral("A evidência de %1 está em falta ou incompleta neste dispositivo. "
+                                               "Sincronize o dispositivo de origem e atualize o report.")
+                                   .arg(QuestionIdentity::displayCode(schema, key)));
+        }
+    }
+    return issues;
+}
+
+inline QString pendingHistoryError(const QJsonObject &report) {
+    const auto issues = pendingHistoryIssues(report);
+    return issues.isEmpty() ? QString{} : issues.first().toString();
+}
+
+enum class PhotoUse { Review, Edit, Submit };
 
 // Decode the same bytes we verified. Qt can recover a preview from a partial
 // transfer, but saving that preview would replace the original evidence.
@@ -78,7 +124,7 @@ inline QImage readStoredPhoto(const QString &path, const QString &mime, PhotoUse
     if (!size.isValid() || qint64(size.width()) * size.height() > 40000000) return {};
     if (mime == "image/jpeg" && (reader.format() != "jpeg" || !completeJpeg(bytes))) return {};
     // Keep previously accepted PNGs readable in historical reports.
-    if (mime == "image/png" && (reader.format() != "png" || !completePng(bytes, use == PhotoUse::Edit))) return {};
+    if (mime == "image/png" && (reader.format() != "png" || !completePng(bytes, use != PhotoUse::Review))) return {};
     return reader.read();
 }
 
@@ -119,5 +165,50 @@ inline bool durationValid(const QByteArray &b) {
         pos += qint64(length);
     }
     return false;
+}
+
+// A confirmed remote original can be absent from this device. Local-only
+// media must still pass the same checks as at attachment, including videos.
+inline QString localOriginalIssue(const QJsonObject &photo) {
+    if (photo.value("uploaded").toBool()) return {};
+    const auto path = QUrl(photo.value("path").toString()).toLocalFile();
+    const auto mime = photo.value("mime").toString();
+    const auto expected = photo.value("size").toInteger();
+    const auto digest = photo.value("digest").toString();
+    const QFileInfo info(path);
+    const bool regularFile = !path.isEmpty() && info.isFile() && !info.isSymLink();
+    if (mime == "image/jpeg" || mime == "image/png") {
+        if (regularFile && !readStoredPhoto(path, mime, PhotoUse::Submit, expected, digest).isNull())
+            return {};
+        return QStringLiteral("Substitua a fotografia em falta ou incompleta pelo original.");
+    }
+    if (mime != "video/mp4" && mime != "video/3gpp")
+        return QStringLiteral("Tipo de evidência desconhecido. Volte a anexar o original.");
+
+    QFile file(path);
+    constexpr qint64 limit = 60 * 1024 * 1024;
+    if (regularFile && file.open(QIODevice::ReadOnly)) {
+        const auto size = file.size();
+        if (size > 0 && size <= limit && (expected <= 0 || size == expected)) {
+            const auto bytes = file.read(size + 1);
+            if (file.error() == QFile::NoError && bytes.size() == size &&
+                videoMime(bytes) == mime && durationValid(bytes) &&
+                (digest.isEmpty() || QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == digest.toLatin1()))
+                return {};
+        }
+    }
+    return QStringLiteral("Substitua o vídeo em falta ou incompleto pelo original.");
+}
+
+inline QVariantMap reviewIssues(const QJsonObject &report) {
+    auto issues = pendingHistoryIssues(report);
+    for (const auto &entry : report.value("photos").toArray()) {
+        const auto photo = entry.toObject();
+        const auto key = photo.value("checkpoint").toString();
+        if (issues.contains(key)) continue;
+        const auto issue = localOriginalIssue(photo);
+        if (!issue.isEmpty()) issues.insert(key, issue);
+    }
+    return issues;
 }
 }

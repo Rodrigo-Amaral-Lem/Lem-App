@@ -91,6 +91,25 @@ def checks():
             QTest.qWait(150)
             assert js("accountVersionStatus.visible")
             assert js("accountVersionStatus.text") == values["clientCompatibility"]["message"]
+
+            # Editing the destination does not apply it until sign-in. Neither the
+            # version label nor a repeated status may describe the previous target.
+            previous = values["server"]
+            values["message"] = values["clientCompatibility"]["message"]
+            lem.changed.emit()
+            js('serverField.text = "https://qa.example.test:4443/"')
+            assert js("accountVersionStatus.text") == (
+                "A compatibilidade será verificada ao entrar no servidor indicado."
+            )
+            assert not js("accountMessage.visible")
+            assert values["server"] == previous
+            values["message"] = "Ligação indisponível · Âncora / Field"
+            lem.changed.emit()
+            assert js("accountMessage.visible")
+            assert js("accountMessage.text") == values["message"]
+            js('serverField.text = "  " + lem.server + "/// "')
+            assert js("accountVersionStatus.text") == values["clientCompatibility"]["message"]
+            js("serverField.text = lem.server")
             js("loginDialog.close()")
             QTest.qWait(100)
         values["clientCompatibility"] = {}

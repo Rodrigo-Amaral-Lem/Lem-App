@@ -4,6 +4,7 @@
 // Local-first QVE/measurement reuse and drawn/imported signatures. Evidence is copied
 // under fresh IDs; source reports and their files remain immutable.
 #include "Lem.h"
+#include "EvidenceMedia.h"
 #include "QuestionIdentity.h"
 #include "SafeStorage.h"
 #include "Measurements.h"
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QImageReader>
 #include <QJsonDocument>
@@ -50,6 +52,57 @@ StationDistance distanceFrom(const QString &current, const QString &candidate) {
 
 QSet<QString> copyKeys(const QJsonObject &report, const QString &scope) {
     return QuestionIdentity::copyKeys(report.value("template").toObject(), scope);
+}
+
+// chargers() overlays pending local edits for display. Compare with the raw
+// catalogue so that this overlay cannot hide a newer revision on another device.
+QHash<QString, QJsonObject> catalogueReports(const QJsonArray &chargers) {
+    QHash<QString, QJsonObject> reports;
+    for (const auto &charger : chargers) {
+        for (const auto &entry : charger.toObject().value("reports").toArray()) {
+            const auto summary = entry.toObject();
+            reports.insert(summary.value("id").toString(), summary);
+        }
+    }
+    return reports;
+}
+
+bool outdatedCopySource(const QJsonObject &source, const QJsonObject &summary) {
+    if (source.isEmpty() || summary.isEmpty()) return false;
+    const auto revision = summary.value("revision");
+    const auto localRevision = source.value("revision").toInt();
+    // A successful local write can be ahead of the last catalogue refresh.
+    if (revision.isDouble() && revision.toInt() != localRevision)
+        return revision.toInt() > localRevision;
+    const auto owner = summary.value("owner_id").toString();
+    if (!owner.isEmpty() && owner != source.value("owner_id").toString()) return true;
+    return summary.value("status") == "closed" && source.value("status") != "closed";
+}
+
+QString copySourceWarning(const QJsonObject &source) {
+    if (source.value("dirty").toBool())
+        return QStringLiteral("Sincronize o report de origem e resolva eventuais conflitos antes de copiar.");
+    return QStringLiteral("Atualize o report de origem antes de copiar. O grupo atual foi conservado.");
+}
+
+QString copyResultMessage(const QMap<QString, QString> &results) {
+    const auto manError = results.value("MAN");
+    const auto qveError = results.value("QVE");
+    // The compact toast has two lines. Put the affected groups first and keep
+    // the complete reasons in the operation details, including a second failure.
+    if (!manError.isEmpty() && !qveError.isEmpty())
+        return QStringLiteral("Falha QVE/MAN.\nQVE — %1\nMedições — %2").arg(qveError, manError);
+    if (!manError.isEmpty()) {
+        const auto title = results.contains("QVE") ? QStringLiteral("MAN falhou. QVE copiado.")
+                                                   : QStringLiteral("MAN falhou.");
+        return title + '\n' + manError;
+    }
+    if (!qveError.isEmpty()) {
+        const auto title = results.contains("MAN") ? QStringLiteral("QVE falhou. Medições copiadas.")
+                                                   : QStringLiteral("QVE falhou.");
+        return title + '\n' + qveError;
+    }
+    return QStringLiteral("Cópia concluída. Confirme que as verificações e medições se aplicam a este carregador.");
 }
 }
 
@@ -126,11 +179,16 @@ bool Lem::copyLocksCheckpoint(const QString &reportId, const QString &checkpoint
     const auto report = m_current["id"] == reportId ? m_current : m_reports.value(reportId).toObject();
     if (QuestionIdentity::historicalKeys(report.value("template").toObject()).contains(checkpoint))
         return true;
-    return !m_copyScope.isEmpty() && reportId == m_qveCopyTarget &&
-           copyKeys(m_current, m_copyScope).contains(checkpoint);
+    if (reportId.isEmpty() || reportId != m_qveCopyTarget) return false;
+    // Confirmation authorises replacing the group as it stood at that instant.
+    // Never accept another edit that the queued operation would silently erase.
+    if (!m_pendingCopyScope.isEmpty() && copyKeys(report, m_pendingCopyScope).contains(checkpoint))
+        return true;
+    return !m_copyScope.isEmpty() && copyKeys(report, m_copyScope).contains(checkpoint);
 }
 QVariantList Lem::groupCopySources(QString scope) const {
     QVariantList result;
+    const auto catalogue = catalogueReports(m_chargers);
     const auto current = m_current["snapshot"].toObject()["charger"].toObject()["external_id"].toString().toUpper();
     for (auto row : chargers()) {
         const auto charger = row.toMap();
@@ -139,13 +197,20 @@ QVariantList Lem::groupCopySources(QString scope) const {
         for (auto entry : charger["reports"].toList()) {
             const auto summary = entry.toMap();
             const auto id = summary["id"].toString();
-            const auto cached = m_reports[id].toObject();
+            const auto cached = m_reports.value(id).toObject();
             if (m_deletedReports.contains(id) || cached["_conflict"].toBool() ||
                 (!cached.isEmpty() && copyKeys(cached, scope).isEmpty())) continue;
+            QString state;
+            if (outdatedCopySource(cached, catalogue.value(id)))
+                state = cached.value("dirty").toBool() ? "Sincronizar origem" : "Atualizar origem";
+            else {
+                const bool closed = cached.isEmpty() ? summary["status"].toString() == "closed"
+                                                     : cached.value("status") == "closed";
+                state = closed ? "Concluído" : "Rascunho";
+            }
             result.append(QVariantMap{{"id", id}, {"charger_id", charger["id"]},
                 {"commonPrefix", distance.commonPrefix}, {"numberGap", distance.numberGap},
-                {"label", charger["external_id"].toString() + " · " +
-                    (summary["status"].toString() == "closed" ? "Concluído" : "Rascunho") +
+                {"label", charger["external_id"].toString() + " · " + state +
                     " · " + summary["started"].toString().left(16).replace('T', ' ') +
                     " · " + summary["identifier"].toString()}});
         }
@@ -163,35 +228,72 @@ QVariantList Lem::groupCopySources(QString scope) const {
 void Lem::copyQveFrom(QString sourceId) { copyReportGroup(sourceId, "QVE"); }
 void Lem::copyMeasurementsFrom(QString sourceId) { copyReportGroup(sourceId, "MAN"); }
 void Lem::copyReportGroup(QString sourceId, QString scope) {
-    if (!m_qveCopyTarget.isEmpty()) {
-        if (scope == m_copyScope || !m_pendingCopySource.isEmpty()) { status("Já existe uma cópia deste grupo em curso ou em espera."); return; }
-        m_pendingCopySource = sourceId; m_pendingCopyScope = scope; m_pendingCopyTarget = m_current["id"].toString();
-        status("Cópia adicionada à fila. Será iniciada quando terminar a atual."); return;
+    const auto target = m_current.value("id").toString();
+    const bool copying = !m_qveCopyTarget.isEmpty();
+    if (reportActionBlocked(false) || m_catalogueLoading) {
+        status("Aguarde o fim da operação em curso e repita a cópia.");
+        return;
     }
-    if (reportActionBlocked() || m_catalogueLoading || m_current["status"] != "draft" ||
-        (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]) || m_current["_conflict"].toBool() ||
-        copyKeys(m_current, scope).isEmpty() || !flushEdits()) return;
+    if (target.isEmpty() || (copying && target != m_qveCopyTarget) || m_current.value("status") != "draft" ||
+        !correctionAllowed(m_current) || m_current.value("owner_id") != m_user.value("id") ||
+        m_current.value("_conflict").toBool() || copyKeys(m_current, scope).isEmpty()) {
+        status("O report de destino não está disponível para esta cópia.");
+        return;
+    }
+    if (copying && (scope == m_copyScope || !m_pendingCopySource.isEmpty())) {
+        status("Já existe uma cópia deste grupo em curso ou em espera.");
+        return;
+    }
     bool offered = false;
     for (auto v : groupCopySources(scope))
         if (v.toMap()["id"].toString() == sourceId) offered = true;
-    if (!offered) { status("Escolha um report de outro carregador deste contrato."); return; }
+    if (!offered || sourceId.isEmpty()) { status("Escolha um report de outro carregador deste contrato."); return; }
+    const auto cached = m_reports.value(sourceId).toObject();
+    if (outdatedCopySource(cached, catalogueReports(m_chargers).value(sourceId))) {
+        status(copySourceWarning(cached));
+        return;
+    }
+    if (!flushEdits()) return;
+    if (copying) {
+        m_pendingCopySource = sourceId;
+        m_pendingCopyScope = scope;
+        status("Cópia adicionada à fila. Será iniciada quando terminar a atual.");
+        return;
+    }
     m_copyScope = scope;
-    m_qveCopyTarget = m_current["id"].toString();
+    m_qveCopyTarget = target;
     m_autoSync.stop();
-    m_localOperationTitle = scope == "QVE" ? "A copiar QVE e evidências" : "A copiar medições e evidências";
+    startGroupCopy(sourceId);
+}
+
+void Lem::startGroupCopy(const QString &sourceId) {
+    m_localOperationTitle = m_copyScope == "QVE" ? "A copiar QVE e evidências" : "A copiar medições e evidências";
     status(m_localOperationTitle);
     // A downloaded report is the source of truth for this explicit local copy.
-    const auto cached = m_reports[sourceId].toObject();
+    // A catalogue summary may have no local report. Looking it up must not
+    // create a cache entry, even when the download fails or runs offline.
+    const auto cached = m_reports.value(sourceId).toObject();
     if (!cached.isEmpty()) {
         beginQveCopy(cached); return;
     }
     if (m_token.isEmpty()) { failQveCopy("Abra previamente o report de origem para o usar offline."); return; }
-    request("GET", "/api/reports/" + sourceId, {}, [this](QByteArray bytes) {
-        beginQveCopy(QJsonDocument::fromJson(bytes).object());
+    request("GET", "/api/reports/" + sourceId, {}, [this, sourceId](QByteArray bytes) {
+        const auto source = QJsonDocument::fromJson(bytes).object();
+        if (!validRemoteReport(source, sourceId)) {
+            failQveCopy("Resposta de origem inválida. O grupo atual foi conservado.");
+            return;
+        }
+        beginQveCopy(source);
     }, "application/json", [this](int, QString) { failQveCopy("Não foi possível ler o report de origem."); });
 }
 
 void Lem::beginQveCopy(QJsonObject source) {
+    // A queued request may start after the catalogue changed. Never refresh
+    // over a dirty source or silently substitute an older local draft.
+    if (outdatedCopySource(source, catalogueReports(m_chargers).value(source.value("id").toString()))) {
+        failQveCopy(copySourceWarning(source));
+        return;
+    }
     bool sameContract = false;
     for (auto row : m_chargers)
         if (row.toObject()["id"] == source["charger_id"]) sameContract = true;
@@ -220,7 +322,8 @@ void Lem::beginQveCopy(QJsonObject source) {
     }
     m_qveCopySource = source;
     m_qveCopyPhotos = {};
-    const auto cachedPhotos = m_reports[source["id"].toString()].toObject()["photos"].toArray();
+    const auto cached = m_reports.value(source.value("id").toString()).toObject();
+    const auto cachedPhotos = cached.value("photos").toArray();
     const auto allowed = copyKeys(m_current, m_copyScope);
     // A group copy replaces all target answers and images. An older source
     // missing even one target item must never erase the newer item's evidence.
@@ -254,7 +357,12 @@ void Lem::copyNextQvePhoto(int index) {
     if (!QFileInfo(path).isFile()) path = SafeStorage::photoPath(cacheDir(), photo["id"].toString(), photo["mime"].toString());
     QFile file(path);
     if (file.open(QIODevice::ReadOnly)) {
-        auto bytes = file.read(60 * 1024 * 1024 + 1);
+        const auto length = file.size();
+        const auto bytes = file.read(60 * 1024 * 1024 + 1);
+        if (file.error() != QFile::NoError || bytes.size() != length) {
+            failQveCopy("Não foi possível ler a evidência completa. O grupo atual foi conservado.");
+            return;
+        }
         stageQvePhoto(index, bytes); return;
     }
     if (m_token.isEmpty() || m_server.startsWith("demo:")) {
@@ -267,11 +375,22 @@ void Lem::copyNextQvePhoto(int index) {
 
 void Lem::stageQvePhoto(int index, const QByteArray &bytes) {
     auto photo = m_qveCopyPhotos[index].toObject();
-    const auto limit = (photo["mime"].toString().startsWith("video/") ? 60 : 20) * 1024 * 1024;
+    const auto mime = photo.value("mime").toString();
+    const bool video = mime.startsWith("video/");
+    const auto limit = (video ? 60 : 20) * 1024 * 1024;
     if (bytes.isEmpty() || bytes.size() > limit) { failQveCopy("Evidência inválida: máximo 20 MiB por fotografia ou 60 MiB por vídeo."); return; }
-    const auto digest = photo["digest"].toString();
-    if (!digest.isEmpty() && QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()) != digest) {
-        failQveCopy("A evidência da origem está incompleta ou danificada. Descarregue novamente a origem."); return;
+    // Unsent local attachments have a recorded size but no server digest.
+    // Verify both local and downloaded originals before assigning a new size.
+    const auto expected = photo.value("size").toInteger();
+    const auto digest = photo.value("digest").toString();
+    const bool wrongSize = expected > 0 && bytes.size() != expected;
+    const bool wrongDigest = !digest.isEmpty() &&
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != digest.toLatin1();
+    const bool invalidVideo = video &&
+        (EvidenceMedia::videoMime(bytes) != mime || !EvidenceMedia::durationValid(bytes));
+    if (wrongSize || wrongDigest || invalidVideo || (!video && mime != "image/jpeg" && mime != "image/png")) {
+        failQveCopy("A evidência da origem está incompleta ou danificada. O grupo atual foi conservado.");
+        return;
     }
     const auto id = freshId();
     const auto path = SafeStorage::photoPath(cacheDir(), id, photo["mime"].toString());
@@ -282,6 +401,12 @@ void Lem::stageQvePhoto(int index, const QByteArray &bytes) {
         failQveCopy("Não foi possível guardar a evidência da origem. O grupo atual foi conservado."); return;
     }
     m_qveCopyFiles.append(path);
+    // A same-size damaged image can pass the checks above. A new copy must
+    // meet the stricter editing rules, even if a preview could be recovered.
+    if (!video && EvidenceMedia::readStoredPhoto(path, mime, EvidenceMedia::PhotoUse::Edit, bytes.size()).isNull()) {
+        failQveCopy("A fotografia da origem está danificada. O grupo atual foi conservado.");
+        return;
+    }
     photo["id"] = id; photo["path"] = QUrl::fromLocalFile(path).toString();
     photo["filename"] = QFileInfo(path).fileName(); photo["size"] = double(bytes.size());
     photo["uploaded"] = false; photo.remove("digest");
@@ -296,6 +421,11 @@ void Lem::commitQveCopy() {
     if (m_current["id"].toString() != m_qveCopyTarget || m_current["status"] != "draft" ||
         (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]) || m_current["_conflict"].toBool()) {
         failQveCopy("O report de destino deixou de estar disponível para edição."); return;
+    }
+    const auto sourceId = m_qveCopySource.value("id").toString();
+    if (outdatedCopySource(m_qveCopySource, catalogueReports(m_chargers).value(sourceId))) {
+        failQveCopy(copySourceWarning(m_qveCopySource));
+        return;
     }
     auto report = m_current;
     auto payload = report["payload"].toObject();
@@ -338,7 +468,10 @@ void Lem::commitQveCopy() {
     if (total > 400 * 1024 * 1024 || photos.size() > 200) { failQveCopy("A cópia ultrapassa os limites de evidências do report."); return; }
     report["payload"] = payload; report["photos"] = photos; report["deleted_photos"] = deleted;
     if (!explicitRemovals.isEmpty()) report["_explicit_photo_removals"] = explicitRemovals;
-    report["dirty"] = true; report["_defer_photo_sync"] = true;
+    report["dirty"] = true;
+    // Leaving releases the current hold. A later edit to an unrelated field
+    // takes a new one, which neither this copy nor the queued copy may clear.
+    if (!m_releaseCopyOnExit) report["_defer_photo_sync"] = true;
     report["_edit_seq"] = report["_edit_seq"].toDouble() + 1;
     if (!saveEdits(report)) { failQveCopy("Não foi possível guardar a cópia do grupo. O grupo atual foi conservado."); return; }
     for (const auto &path : m_qveCopyFiles) m_photoBytes += QFileInfo(path).size();
@@ -353,19 +486,41 @@ void Lem::commitQveCopy() {
         }
     }
     m_current = report; m_reports[m_qveCopyTarget] = report;
-    m_qveCopyFiles.clear(); m_qveCopyPhotos = {}; m_qveCopySource = {}; m_qveCopyTarget.clear(); m_copyScope.clear();
-    m_localOperationTitle.clear();
-    status("Cópia concluída. Confirme que as verificações e medições se aplicam a este carregador.");
-    if (!m_pendingCopySource.isEmpty()) QTimer::singleShot(0, this, &Lem::startPendingGroupCopy);
-    else scheduleSync();
+    finishGroupCopy();
 }
 
 void Lem::failQveCopy(QString message) {
     for (const auto &path : m_qveCopyFiles) QFile::remove(path);
-    m_qveCopyFiles.clear(); m_qveCopyPhotos = {}; m_qveCopySource = {}; m_qveCopyTarget.clear(); m_copyScope.clear();
-    m_localOperationTitle.clear(); status(message);
-    if (!m_pendingCopySource.isEmpty()) QTimer::singleShot(0, this, &Lem::startPendingGroupCopy);
+    finishGroupCopy(message);
+}
+
+void Lem::finishGroupCopy(const QString &error) {
+    m_qveCopyFiles.clear();
+    m_qveCopyPhotos = {};
+    m_qveCopySource = {};
+    auto &result = m_groupCopyResults[m_copyScope];
+    if (!error.isEmpty()) {
+        if (!result.isEmpty()) result += '\n';
+        result += error;
+    }
+    const auto message = copyResultMessage(m_groupCopyResults);
+    if (!m_pendingCopySource.isEmpty()) {
+        // Keep the target and both locks across the event-loop handoff. No
+        // report switch, automatic upload or third request can enter the gap.
+        status(message);
+        QTimer::singleShot(0, this, &Lem::startPendingGroupCopy);
+        return;
+    }
+    const auto report = m_reports.value(m_qveCopyTarget).toObject();
+    const bool released = m_releaseCopyOnExit && !report.value("_defer_photo_sync").toBool();
+    m_groupCopyResults.clear();
+    m_releaseCopyOnExit = false;
+    m_qveCopyTarget.clear();
+    m_copyScope.clear();
+    m_localOperationTitle.clear();
+    if (released) scheduleReleasedReport(report);
     else scheduleSync();
+    status(message);
 }
 
 bool Lem::importSignature(QString checkpoint, QUrl url) {
@@ -490,8 +645,15 @@ void Lem::attachNextFile() {
 }
 
 void Lem::startPendingGroupCopy() {
-    const auto source = m_pendingCopySource, scope = m_pendingCopyScope, target = m_pendingCopyTarget;
-    m_pendingCopySource.clear(); m_pendingCopyScope.clear(); m_pendingCopyTarget.clear();
-    if (m_current["id"].toString() == target) copyReportGroup(source, scope);
-    else scheduleSync();
+    const auto source = m_pendingCopySource;
+    m_copyScope = m_pendingCopyScope;
+    m_pendingCopySource.clear();
+    m_pendingCopyScope.clear();
+    if (m_current.value("id") != m_qveCopyTarget || m_current.value("status") != "draft" ||
+        !correctionAllowed(m_current) || m_current.value("owner_id") != m_user.value("id") ||
+        m_current.value("_conflict").toBool() || m_deletedReports.contains(source)) {
+        failQveCopy("A cópia em espera deixou de estar disponível. O grupo atual foi conservado.");
+        return;
+    }
+    startGroupCopy(source);
 }

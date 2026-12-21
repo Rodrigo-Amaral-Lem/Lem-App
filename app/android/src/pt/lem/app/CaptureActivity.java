@@ -16,9 +16,7 @@ import android.provider.MediaStore;
 import androidx.core.content.FileProvider;
 import org.json.JSONObject;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 
 /** Normal camera/picker flow, with capture-intent fallback. No broad media permissions. */
 public class CaptureActivity extends Activity {
@@ -179,6 +177,10 @@ public class CaptureActivity extends Activity {
         }
     }
 
+    public static String takeUndeliveredResult() {
+        return CameraFlow.takeUndeliveredResult();
+    }
+
     private void finishCapture(String error, boolean success) {
         if (flow.state == CameraFlow.FINISHED) return;
         flow.state = CameraFlow.FINISHED;
@@ -190,20 +192,10 @@ public class CaptureActivity extends Activity {
             result.put("checkpoint", checkpoint == null ? "" : checkpoint);
             result.put("path", success ? photo.getAbsolutePath() : "");
             result.put("error", error);
-            File temporary = new File(getCacheDir(), "camera-result.tmp");
-            try (FileOutputStream output = new FileOutputStream(temporary)) {
-                output.write(result.toString().getBytes(StandardCharsets.UTF_8));
-                output.getFD().sync();
-            }
-            File destination = new File(getCacheDir(), "camera-result.json");
-            if (!temporary.renameTo(destination))
-                throw new java.io.IOException("Camera result save failed");
-        } catch (Exception e) {
-            // Do not delete a successful capture if result delivery fails.
-            android.widget.Toast
-                .makeText(this, "Não foi possível entregar a evidência à app.",
-                          android.widget.Toast.LENGTH_LONG)
-                .show();
+            CameraFlow.publishResult(getCacheDir(), result.toString());
+        } catch (org.json.JSONException e) {
+            CameraFlow.publishResult(getCacheDir(),
+                "{\"error\":\"Não foi possível entregar a evidência à app.\"}");
         } finally {
             if (photoUri != null)
                 revokeUriPermission(photoUri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION |

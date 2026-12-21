@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
         for (auto section : result["sections"].toArray())
             if (section.toObject()["id"] == "CARG")
                 tests = section.toObject()["items"].toArray();
-        CHECK(tests.size() == qMax(1, c["names"].toArray().size()) + 4);
+        CHECK(tests.size() == qMax(1, c["names"].toArray().size()) + 3);
         CHECK(tests.last().toObject()["id"] == "CARG.07");
         CHECK(tests.last().toObject()["kind"] == "notes");
         for (int i = 0; i < qMax(1, c["names"].toArray().size()); ++i)

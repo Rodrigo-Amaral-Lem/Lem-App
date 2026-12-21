@@ -135,6 +135,29 @@ try:
     pointer_click("saveMeasurement")
     assert answers["MAN.04"] == {"value": "398,2 V", "notes": custom}
 
+    # Dismissing the keyboard does not blur MAN.11. Scroll without using
+    # jumpTo(), which would itself clear the stale focus before opening MAN.13.
+    reveal("MAN.11")
+    scroll = visual("reportScroll")
+    configured = visual("value_MAN.11")
+    measured = visual("value_MAN.13")
+    for action in ("cancelMeasurement", "saveMeasurement"):
+        configured.forceActiveFocus()
+        QTest.qWait(80)
+        assert configured.hasActiveFocus()
+        delta = measured.mapToScene(QPoint(0, 0)).y() - 460
+        scroll.setProperty("contentY", scroll.property("contentY") + delta)
+        QTest.qWait(60)
+        offset = scroll.property("contentY")
+        pointer_click("value_MAN.13")
+        assert field.hasActiveFocus()
+        field.setProperty("text", "28")
+        pointer_click(action)
+        QTest.qWait(120)
+        assert not configured.hasActiveFocus(), action
+        assert abs(scroll.property("contentY") - offset) < 1, action
+    assert answers["MAN.13"]["value"] == "28 mA"
+
     for key, raw, expected in (("MAN.13", "23", "23 mA"), ("MAN.14", "30", "30 ms"),
                                ("MAN.16", ">500", ">500"), ("MAN.20", "12,7", "12,7 Ω")):
         reveal(key)

@@ -721,6 +721,12 @@ struct LemReviewTest {
         CHECK(client.flushEdits());
         const auto id = client.m_current["id"].toString();
         QJsonObject result{{"reportId", id}, {"checkpoint", "EST.01"}, {"path", source}};
+        // A failed Java mailbox write must also terminate a cancelled capture.
+        client.m_cameraPending = true;
+        client.m_cameraResultFallback = R"({"error":"Captura cancelada."})";
+        client.consumeCameraResult(cache);
+        CHECK(!client.m_cameraPending && client.m_cameraResultFallback.isEmpty());
+        CHECK(client.message() == "Captura cancelada.");
         CHECK(write(mailbox, QJsonDocument(result).toJson()));
         // A second technician may have a read-only copy of this draft.
         Lem observer(root);
@@ -748,6 +754,14 @@ struct LemReviewTest {
         CHECK(replay["photos"] == first["photos"] && replay["_edit_seq"] == first["_edit_seq"]);
         CHECK(replay["payload"] == first["payload"] && replay["dirty"].toBool());
         CHECK(!QFile::exists(source) && !QFile::exists(mailbox));
+
+        CHECK(write(source, bytes));
+        restored.m_cameraPending = true;
+        restored.m_cameraResultFallback = QJsonDocument(result).toJson();
+        restored.consumeCameraResult(cache);
+        CHECK(!restored.m_cameraPending && restored.m_cameraResultFallback.isEmpty());
+        CHECK(!QFile::exists(source));
+        CHECK(restored.m_reports.value(id).toObject()["photos"] == first["photos"]);
 
         // A crash can leave the journal and camera result but lose the new
         // private copy. Repair the same attachment before the first upload.
@@ -797,7 +811,52 @@ struct LemReviewTest {
         return true;
     }
 
+    static bool recoverRemoteCopy(const QString &root) {
+        Lem client(root);
+        client.demo();
+        const auto id = client.m_current.value("id").toString();
+        const auto cache = client.cacheDir() + "/cache.json";
+        const QString sourceId = "remote-source";
+        const QJsonObject placeholder{{"charger_id", QJsonValue::Null},
+                                      {"contract_id", QJsonValue::Null},
+                                      {"snapshot", QJsonValue::Null}};
+
+        // A 0.20.1 copy followed by a catalogue refresh left this exact object.
+        // Recover the real draft, including edits newer than the checkpoint.
+        client.m_reports[sourceId] = placeholder;
+        CHECK(client.persist());
+        client.answer("MAN.11", "30", "");
+        client.answer("MAN.13", "23", "");
+        CHECK(client.flushEdits());
+        const auto draft = client.m_current;
+        client.loadUser();
+        CHECK(!client.localSaveError() && !client.m_reports.contains(sourceId));
+        CHECK(client.m_reports.value(id).toObject().value("payload") == draft.value("payload"));
+        CHECK(client.persist());
+        client.loadUser();
+        CHECK(!client.localSaveError() && !client.m_reports.contains(sourceId));
+        CHECK(client.m_reports.value(id).toObject().value("payload") == draft.value("payload"));
+
+        // A similar record with any content must still stop writes and cleanup.
+        const auto good = QJsonDocument::fromJson(read(cache)).object();
+        for (const auto &key : {"charger_id", "snapshot", "notes", "photos"}) {
+            auto damaged = placeholder;
+            damaged[key] = "Intervenção à noite / night shift";
+            auto reports = good.value("reports").toObject();
+            reports[sourceId] = damaged;
+            auto checkpoint = good;
+            checkpoint["reports"] = reports;
+            const auto bytes = QJsonDocument(checkpoint).toJson();
+            CHECK(write(cache, bytes));
+            client.loadUser();
+            CHECK(client.localSaveError() && !client.persist());
+            CHECK(read(cache) == bytes);
+        }
+        return true;
+    }
+
     static bool storage(const QString &root) {
+        CHECK(recoverRemoteCopy(root + "/remote-copy"));
         CHECK(cameraReplay(root + "/camera-restart"));
         for (const auto &kind : {"source", "cached", "backup", "corrupt"})
             CHECK(recoveryBackup(root + "/" + kind, kind));
@@ -1071,7 +1130,220 @@ struct LemReviewTest {
         CHECK(!client.busy() && client.m_current["photos"] == finalPhotos);
         return true;
     }
+    static bool pendingHistory(const QString &root) {
+        Lem client(root);
+        client.demo();
+        CHECK(fillRequiredAnswers(client, client.m_current));
+        CHECK(client.flushEdits());
+
+        // The first v11 PUT succeeded on another device. Its evidence-only
+        // CARG.05 row exists, but GET cannot list the file until it arrives.
+        auto schema = client.m_template;
+        const QString pid = "00000000-0000-0000-0000-000000000005";
+        const QJsonObject archived{{"id", "CARG.05"}, {"display_code", "ANT.002"},
+                                   {"label", "Medição / Field"}, {"kind", "status"}, {"archived", true}};
+        auto groups = schema.value("sections").toArray();
+        groups.append(QJsonObject{{"id", "ANT"}, {"title", "Registos anteriores"},
+                                  {"items", QJsonArray{archived}}});
+        schema["sections"] = groups;
+        schema["pending_v10_media"] = QJsonObject{{pid, "CARG.05"}};
+        client.m_template = schema;
+        client.m_current["template"] = schema;
+        client.m_current["revision"] = 1;
+        const auto draft = client.m_current;
+        const auto id = draft.value("id").toString();
+        client.m_reports[id] = draft;
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().contains("CARG.05"));
+        client.setReviewVisible(false);
+        client.finish();
+        CHECK(client.m_current["status"] == "draft" && client.message().contains("ANT.002"));
+        CHECK(client.m_current["payload"] == draft["payload"]);
+
+        // Even a closure saved by an earlier release cannot bypass the check
+        // via PDF, ZIP or a contract export. Conflict recovery stays usable.
+        client.m_current["status"] = "closed";
+        CHECK(!client.prepareExport("pdf") && client.message().contains("ANT.002"));
+        CHECK(!client.prepareExport("bundle") && client.message().contains("ANT.002"));
+        QString error;
+        CHECK(ReportPdf::render(client.m_current, &error).isEmpty() && error.contains("ANT.002"));
+        client.m_current["_conflict"] = true;
+        CHECK(client.prepareExport("recovery"));
+
+        const auto path = root + "/previous.png";
+        QImage image(24, 16, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        CHECK(image.save(path));
+        const auto size = QFileInfo(path).size();
+        const QJsonObject photo{{"id", pid}, {"checkpoint", "CARG.05"}, {"mime", "image/png"},
+                                {"path", QUrl::fromLocalFile(path).toString()}, {"size", size},
+                                {"uploaded", false}};
+        auto photos = draft.value("photos").toArray();
+        photos.append(photo);
+        auto wrong = photo;
+        wrong["checkpoint"] = "EST.01";
+        photos.replace(photos.size() - 1, wrong);
+        client.m_current = draft;
+        client.m_current["photos"] = photos;
+        client.finish();
+        CHECK(client.m_current["status"] == "draft" && client.message().contains("ANT.002"));
+
+        photos.replace(photos.size() - 1, photo);
+        client.m_current["photos"] = photos;
+        auto closed = client.m_current;
+        closed["status"] = "closed";
+        CHECK(ReportPdf::validate(closed).isEmpty()); // Older declarations omit byte counts.
+        const auto bytes = read(path);
+        CHECK(write(path, bytes.chopped(1)));
+        CHECK(ReportPdf::validate(closed).contains("ANT.002"));
+        client.finish();
+        CHECK(client.m_current["status"] == "draft" && client.message().contains("ANT.002"));
+        CHECK(write(path, bytes));
+        schema["pending_v10_media_sizes"] = QJsonObject{{pid, size + 1}};
+        client.m_template = schema;
+        client.m_current["template"] = schema;
+        closed["template"] = schema;
+        CHECK(ReportPdf::validate(closed).contains("ANT.002"));
+        client.finish();
+        CHECK(client.m_current["status"] == "draft" && client.message().contains("ANT.002"));
+
+        // The originating device has the full original and can still work offline.
+        schema["pending_v10_media_sizes"] = QJsonObject{{pid, size}};
+        client.m_template = schema;
+        client.m_current["template"] = schema;
+        client.m_reports[id] = client.m_current;
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().isEmpty());
+        client.setReviewVisible(false);
+        client.finish();
+        CHECK(client.m_current["status"] == "closed");
+        CHECK(client.prepareExport("pdf") && client.prepareExport("bundle"));
+        CHECK(ReportPdf::render(client.m_current, &error).startsWith("%PDF-") && error.isEmpty());
+        return true;
+    }
+
+    static bool reviewVideo(const QString &root) {
+        Lem client(root);
+        client.demo();
+        CHECK(fillRequiredAnswers(client, client.m_current));
+        CHECK(client.flushEdits());
+        const auto id = client.m_current.value("id").toString();
+        // Minimal ISO BMFF headers exercise the local duration check. The
+        // server, not this offline fixture, checks the encoded streams.
+        const auto clip = QByteArray::fromHex("000000106674797069736f6d00000000"
+                                              "000000246d6f6f760000001c6d766864"
+                                              "000000000000000000000000000003e8000003e8");
+        const auto path = root + "/source.mp4";
+        CHECK(write(path, clip));
+        CHECK(client.attachToReport(id, "EST.18", QUrl::fromLocalFile(path)));
+        auto photos = client.m_current["photos"].toArray();
+        auto video = photos.last().toObject();
+        CHECK(video["mime"] == "video/mp4");
+        const auto cached = QUrl(video["path"].toString()).toLocalFile();
+        auto closed = client.m_current;
+        closed["status"] = "closed";
+        const auto before = client.m_current;
+
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().isEmpty());
+        // Damage after review must still be caught by the final confirmation.
+        CHECK(write(cached, clip.chopped(1)));
+        client.finish();
+        CHECK(client.m_current == before && client.message().contains("vídeo"));
+        CHECK(ReportPdf::validate(closed).contains("incompleto"));
+        client.setReviewVisible(false);
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().contains("EST.18"));
+        client.setReviewVisible(false);
+
+        // A preallocated file of the correct length can still have no header.
+        CHECK(write(cached, QByteArray(clip.size(), '\0')));
+        QString error;
+        CHECK(ReportPdf::render(closed, &error).isEmpty() && error.contains("vídeo"));
+        client.finish();
+        CHECK(client.m_current == before);
+        CHECK(write(cached, clip));
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().isEmpty());
+        client.setReviewVisible(false);
+
+        CHECK(QFile::remove(cached));
+        client.setReviewVisible(true);
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().contains("EST.18"));
+        client.finish();
+        CHECK(client.m_current == before);
+        // Upload confirmation removes the local requirement without reopening
+        // the dialog. Offline export still needs the file itself.
+        video["uploaded"] = true;
+        photos.replace(photos.size() - 1, video);
+        client.m_current["photos"] = photos;
+        client.m_reports[id] = client.m_current;
+        emit client.changed();
+        CHECK(await([&] { return !client.reviewingEvidence(); }));
+        CHECK(client.reviewEvidenceIssues().isEmpty());
+        client.setReviewVisible(false);
+        client.finish();
+        CHECK(client.m_current["status"] == "closed");
+        CHECK(!ReportPdf::validate(client.m_current).isEmpty());
+        return true;
+    }
+
+    static bool reviewText(const QString &root) {
+        Lem client(root);
+        client.demo();
+        CHECK(fillRequiredAnswers(client, client.m_current));
+        // A supplementary character counts once for report text. The shorter
+        // station identity limit still uses trimmed UTF-16 as at closure.
+        const auto prefix = QStringLiteral("Ação Âmbar\nEnglish text \U0001F50C");
+        const auto atLimit = [&prefix](int limit) {
+            return prefix + QString(limit - prefix.toUcs4().size(), QChar('x'));
+        };
+        const auto answer = atLimit(LEM_ANSWER_CHARACTERS);
+        const auto general = atLimit(LEM_GENERAL_NOTE_CHARACTERS);
+        const auto manufacturer = QString(500, QChar('M'));
+        client.answer("EST.02", " " + manufacturer + " ", "");
+        client.answer("MAN.03", answer, answer);
+        client.answer("EST.18", "", general);
+        CHECK(client.reviewTextIssues().isEmpty());
+
+        client.answer("EST.02", manufacturer + "A", "");
+        client.answer("MAN.03", answer + "A", answer + "B");
+        client.answer("EST.18", "", general + "C");
+        const auto before = client.m_current.value("payload");
+        const auto issues = client.reviewTextIssues();
+        CHECK(issues.size() == 3 && issues["EST.02"].toString().contains("500"));
+        CHECK(issues["MAN.03"].toString().contains("resposta") && issues["MAN.03"].toString().contains("observação"));
+        CHECK(issues["EST.18"].toString().contains(QString::number(LEM_GENERAL_NOTE_CHARACTERS)));
+        client.finish();
+        CHECK(client.m_current["status"] == "draft" && client.m_current["payload"] == before);
+        for (auto it = issues.cbegin(); it != issues.cend(); ++it)
+            CHECK(client.message().contains(it.value().toString()));
+
+        // An existing catalogue value is allowed even if changing it would
+        // exceed the newer identity limit.
+        auto snapshot = client.m_current["snapshot"].toObject();
+        auto charger = snapshot["charger"].toObject();
+        charger["manufacturer"] = manufacturer + "A";
+        snapshot["charger"] = charger;
+        client.m_current["snapshot"] = snapshot;
+        client.answer("MAN.03", answer, answer);
+        client.answer("EST.18", "", general);
+        CHECK(client.reviewTextIssues().isEmpty());
+        client.finish();
+        CHECK(client.m_current["status"] == "closed");
+        return true;
+    }
+
     static bool fieldIntegrity(const QString &root) {
+        CHECK(reviewText(root + "/text"));
+        CHECK(pendingHistory(root + "/history"));
+        CHECK(reviewVideo(root + "/video"));
         Lem client(root);
         client.demo();
         CHECK(fillRequiredAnswers(client, client.m_current));
@@ -1114,6 +1386,18 @@ struct LemReviewTest {
             forPdf["status"] = "closed";
             QString error;
             CHECK(ReportPdf::render(forPdf, &error).isEmpty() && error.contains("incompleta"));
+            if (QByteArrayView(format) == "PNG") {
+                auto damaged = complete;
+                damaged.back() ^= 1;
+                CHECK(write(cached, damaged));
+                client.setReviewVisible(true);
+                CHECK(await([&] { return !client.reviewingEvidence(); }));
+                CHECK(client.reviewEvidenceIssues().contains("EST.01"));
+                client.setReviewVisible(false);
+                client.finish();
+                CHECK(client.m_current == before && client.message().contains("incompleta"));
+                CHECK(ReportPdf::render(forPdf, &error).isEmpty() && error.contains("incompleta"));
+            }
             CHECK(write(cached, complete));
             local = client.m_current;
         }
@@ -1196,6 +1480,80 @@ struct LemReviewTest {
         CHECK(client.prepareOrderReport("order", "original-visit", "unrelated-uuid") == "!");
         return true;
     }
+    static bool pendingSyncStatus(const QString &root) {
+        Lem client(root);
+        client.demo();
+        CHECK(client.flushEdits());
+        client.m_server = "http://127.0.0.1:1";
+        client.m_token = "isolated-test-session";
+        client.m_user["role"] = "tech";
+        CHECK(QDir().mkpath(client.cacheDir()));
+
+        // One 423 suspends the entire contract, including an already uploaded report.
+        auto draft = client.m_current;
+        const auto id = draft["id"].toString();
+        draft["dirty"] = true;
+        draft["contract_id"] = client.m_contract;
+        draft.remove("_defer_photo_sync");
+        auto clean = draft;
+        clean["id"] = "cached";
+        clean["dirty"] = false;
+        clean["revision"] = 1;
+        client.m_current = draft;
+        client.m_reports = {{id, draft}, {"cached", clean}};
+        client.m_syncReport = id;
+        client.m_syncIds = {id};
+        client.m_syncing = true;
+        client.syncFailed(423, "Contrato em eliminação");
+        CHECK(!client.syncing() && client.pendingCount() == 1);
+        CHECK(client.m_syncConflicts.size() == 2);
+        CHECK(client.syncState() == "1 report precisa de atenção");
+
+        // A separate validation failure blocks only the revision that was rejected.
+        auto other = draft;
+        other["id"] = "second";
+        other["contract_id"] = "active";
+        other["_edit_seq"] = 3;
+        client.m_reports["second"] = other;
+        client.m_syncConflicts.insert("second", 3);
+        CHECK(client.pendingCount() == 2 && client.syncState() == "2 reports precisam de atenção");
+        other["_edit_seq"] = 4;
+        other["_order_start_retry_at"] = QDateTime::currentMSecsSinceEpoch() + 30000;
+        client.m_reports["second"] = other;
+        client.m_syncing = true;
+        client.m_syncIds = {"cached"};
+        client.syncNext(1);
+        CHECK(client.message().startsWith("1 report precisa de atenção"));
+        CHECK(client.message().contains("A aguardar o início da ordem"));
+        CHECK(client.m_syncConflicts.size() == 3);
+
+        client.status("Catálogo atualizado.");
+        CHECK(client.syncState().contains("A aguardar o início da ordem"));
+        other.remove("_order_start_retry_at");
+        other["_defer_photo_sync"] = true;
+        client.m_reports["second"] = other;
+        CHECK(!client.syncState().contains("início da ordem"));
+        CHECK(client.syncState().contains("envio ao sair ou concluir o report"));
+
+        // Old guards alone cannot turn an empty queue into an upload warning.
+        client.m_reports.remove(id);
+        client.m_reports.remove("second");
+        client.m_current = {};
+        client.m_syncing = true;
+        client.syncNext(0);
+        CHECK(client.pendingCount() == 0 && client.syncState() == "Sem envios pendentes");
+        CHECK(client.message() == "Todos os envios confirmados pelo servidor");
+
+        // A later edit invalidates the previous batch's all-clear, not unrelated notices.
+        client.m_reports["second"] = other;
+        CHECK(client.pendingCount() == 1);
+        CHECK(client.message() == client.syncState());
+        CHECK(client.message().contains("envio ao sair ou concluir o report"));
+        client.status("Aviso de gravação · Âncora / Field");
+        CHECK(client.message() == "Aviso de gravação · Âncora / Field");
+        return true;
+    }
+
     static bool rejectedClosure(const QString &root, int code) {
         Lem client(root); client.demo();
         client.answer("MAN.14", "600 MΩ", "Medição preservada após atualização");
@@ -2004,7 +2362,7 @@ struct LemReviewTest {
             restored.m_user = client.m_user;
             restored.loadUser();
             const auto saved = restored.m_reports.value(id).toObject();
-            CHECK(read(filename) == bytes && saved["template"].toObject()["version"] == 10);
+            CHECK(read(filename) == bytes && saved["template"].toObject()["version"] == 11);
             const auto data = saved["payload"].toObject();
             if (scenario == "value" || scenario == "partial") {
                 CHECK(puts == 0 && uploads == 0 && saved["_conflict"].toBool() && saved["dirty"].toBool());
@@ -2024,6 +2382,260 @@ struct LemReviewTest {
             CHECK(data["answers"].toObject()["EST.18"].toObject()["notes"] == expected);
             CHECK(saved["photos"].toArray().first().toObject()["uploaded"].toBool());
         }
+        return true;
+    }
+
+    static bool resolveArchivedConflict(Lem &client, const QJsonObject &remote) {
+        const auto local = client.m_current;
+        const auto id = local.value("id").toString();
+        CHECK(local.value("_conflict").toBool() && local.value("dirty").toBool());
+        client.useServerReport();
+        CHECK(wait(client) && client.m_current.value("_conflict").toBool());
+        client.copyLocalReport();
+        CHECK(wait(client));
+        client.m_autoSync.stop();
+        const auto backup = client.m_current;
+        const auto copyId = backup.value("id").toString();
+        CHECK(!copyId.isEmpty() && copyId != id && !backup.contains("_conflict"));
+        CHECK(backup.value("payload").toObject()["answers"] == local.value("payload").toObject()["answers"]);
+        const auto copied = backup.value("photos").toArray();
+        const auto source = local.value("photos").toArray();
+        CHECK(copied.size() == source.size());
+        if (!source.isEmpty()) {
+            const auto edited = copied.first().toObject();
+            CHECK(edited.value("id") != source.first().toObject().value("id"));
+            CHECK(!edited.contains("_replaces_photo_ids"));
+            CHECK(read(QUrl(edited.value("path").toString()).toLocalFile()) ==
+                  read(QUrl(source.first().toObject().value("path").toString()).toLocalFile()));
+        }
+        CHECK(!backup.contains("deleted_photos") && !backup.contains("_explicit_photo_removals"));
+
+        // The user can now open the protected original. Their independent draft
+        // still has the edited photo, or no photo if removal was intentional.
+        client.m_current = client.m_reports.value(id).toObject();
+        CHECK(client.m_current.value("deleted_photos") == local.value("deleted_photos"));
+        client.useServerReport();
+        CHECK(wait(client) && !client.m_current.value("_conflict").toBool());
+        CHECK(client.m_current.value("id") == id && !client.m_current.value("dirty").toBool());
+        const auto restored = client.m_current.value("photos").toArray();
+        CHECK(restored.size() == 1);
+        CHECK(restored.first().toObject()["id"] == remote["photos"].toArray().first().toObject()["id"]);
+        CHECK(client.m_reports.value(copyId).toObject().value("photos") == backup.value("photos"));
+        return true;
+    }
+
+    static bool explicitRemovalSync(const QString &root, const QString &key) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        client.m_autoSync.stop();
+        CHECK(QDir().mkpath(client.cacheDir()));
+        const QString pid = "00000000-0000-4000-8000-000000000033";
+        auto draft = client.m_current;
+        const auto id = draft["id"].toString();
+        const QJsonArray rows{QJsonObject{{"id", key}, {"kind", "status"}}};
+        const QJsonArray groups{QJsonObject{{"id", key.section('.', 0, 0)}, {"items", rows}}};
+        draft["template"] = QJsonObject{{"version", 10}, {"sections", groups}};
+        const QJsonObject answer{{"value", "OK"}, {"notes", "Ligação Ângela / Field"}};
+        draft["payload"] = QJsonObject{{"answers", QJsonObject{{key, answer}}}};
+        draft["photos"] = QJsonArray{QJsonObject{{"id", pid}, {"checkpoint", key}, {"mime", "image/png"}}};
+        draft["revision"] = 1;
+        draft["dirty"] = false;
+        auto remote = Checklist::correctedDraft(draft);
+        client.m_current = client.receivedPhotoPaths(draft);
+        client.m_reports[id] = client.m_current;
+        client.removePhoto(pid);
+        CHECK(client.releasePhotoSync(id) && client.flushEdits());
+        CHECK(client.m_current.value("_explicit_photo_removals").toArray().contains(pid));
+        const auto path = "/api/reports/" + id.toUtf8();
+        int reads = 0, deletes = 0, unexpected = 0;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET " + path + " ") ||
+                request.startsWith("GET " + path + "?include_stored_payload=true ")) {
+                ++reads;
+                reply(socket, "200 OK", remote);
+            } else if (request.startsWith("DELETE " + path + "/photos/" + pid.toUtf8() + "?base_revision=1 ")) {
+                ++deletes;
+                remote["photos"] = QJsonArray{};
+                remote["revision"] = 2;
+                remote["stored_payload"] = remote.value("payload");
+                reply(socket, "200 OK", {{"id", pid}, {"deleted", true}, {"revision", 2}});
+            } else if (request.startsWith("GET /api/work-orders?")) {
+                reply(socket, "200 OK", {});
+            } else {
+                ++unexpected;
+                reply(socket, "409 Conflict", {});
+            }
+        });
+        client.m_syncIds = {id};
+        client.m_syncing = true;
+        client.syncNext(0);
+        CHECK(await([&] { return !client.m_syncing; }));
+        CHECK(client.flushEdits());
+        client.loadUser();
+        client.m_current = client.m_reports.value(id).toObject();
+        const auto saved = client.m_current;
+        CHECK(!saved.isEmpty() && saved["photos"].toArray().isEmpty());
+        CHECK(saved["payload"] == draft["payload"] && unexpected == 0);
+        if (key == "EST.01") {
+            CHECK(deletes == 1 && reads == 2 && !saved["dirty"].toBool());
+            CHECK(saved["deleted_photos"].toArray().isEmpty() && !saved.contains("_explicit_photo_removals"));
+            return true;
+        }
+        CHECK(deletes == 0 && reads == 1);
+        CHECK(saved["deleted_photos"].toArray().contains(pid));
+        CHECK(saved["_explicit_photo_removals"].toArray().contains(pid));
+        CHECK(saved["_conflict_reason"].toString().contains("histórico"));
+        CHECK(resolveArchivedConflict(client, remote));
+        CHECK(reads == 2 && deletes == 0 && unexpected == 0);
+        return true;
+    }
+
+    static bool archivedPhotoSync(const QString &root, const QString &scenario) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost));
+        Lem client(root);
+        client.demo();
+        client.m_server = "http://127.0.0.1:" + QString::number(server.serverPort());
+        client.m_token = "isolated-test-session";
+        client.m_autoSync.stop();
+        QImage image(32, 24, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+        CHECK(image.save(root + "/pending.png"));
+        client.attach("EST.18", QUrl::fromLocalFile(root + "/pending.png"));
+        CHECK(await([&] { return !client.attachingFiles(); }));
+        CHECK(client.flushEdits());
+
+        // The technician edited an existing image offline, leaving identical
+        // answers on both sides. A normal GET only exposes the projected form.
+        auto local = client.m_current;
+        const auto id = local["id"].toString();
+        auto photo = local["photos"].toArray().first().toObject();
+        const auto pid = photo["id"].toString();
+        const auto bytes = read(QUrl(photo["path"].toString()).toLocalFile());
+        const auto digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        photo["checkpoint"] = "EST.06";
+        photo["_replaces_photo_ids"] = QJsonArray{"previous"};
+        local["deleted_photos"] = QJsonArray{"previous"};
+        local["photos"] = QJsonArray{photo};
+        local["revision"] = 1;
+        local["dirty"] = true;
+        local.remove("_defer_photo_sync");
+        const QJsonArray rows{QJsonObject{{"id", "EST.06"}, {"kind", "status"}}};
+        const QJsonArray groups{QJsonObject{{"id", "EST"}, {"items", rows}}};
+        local["template"] = QJsonObject{{"version", 10}, {"sections", groups}};
+        local["payload"] = QJsonObject{{"answers", QJsonObject{}}};
+        local = Checklist::correctedDraft(local);
+        client.m_current = local;
+        client.m_reports = QJsonObject{{id, local}};
+        auto remote = local;
+        remote["photos"] = QJsonArray{QJsonObject{{"id", "previous"}, {"checkpoint", "EST.06"},
+                                                   {"mime", "image/png"}}};
+        remote.remove("deleted_photos");
+        const auto path = "/api/reports/" + id.toUtf8();
+        const bool full = scenario == "full" || scenario == "v10-lost-full";
+        if (scenario == "v10-lost-full") {
+            // Recover an older answers PUT first. It did not declare the edit
+            // and cannot authorise putting the original into a full backup.
+            remote["revision"] = 2;
+            local["_inflight_revision"] = 2;
+            local["_inflight_payload"] = local.value("payload");
+            client.m_current = local;
+            client.m_reports[id] = local;
+        }
+        const bool lost = scenario == "lost" || scenario == "lost-ignored";
+        const bool ignored = scenario == "ignored" || scenario == "lost-ignored";
+        const auto localFile = QUrl(photo.value("path").toString()).toLocalFile();
+        if (scenario == "truncated") CHECK(write(localFile, bytes.chopped(1)));
+        int manifests = 0, uploads = 0, unexpected = 0;
+        readRequests(server, [&](QTcpSocket *socket, const QByteArray &request) {
+            if (request.startsWith("GET " + path + " ")) {
+                reply(socket, "200 OK", remote);
+            } else if (request.startsWith("GET /api/work-orders?")) {
+                reply(socket, "200 OK", {});
+            } else if (request.startsWith("PUT " + path + " ")) {
+                const auto data = QJsonDocument::fromJson(request.mid(request.indexOf("\r\n\r\n") + 4)).object();
+                if (data["v10_draft_media"].toObject().value(pid) == "EST.06" &&
+                    data["v10_draft_media_sizes"].toObject().value(pid).toInteger() == bytes.size())
+                    ++manifests;
+                if (full) {
+                    reply(socket, "409 Conflict", {{"detail", "Limite de 200 evidências no report."}});
+                    return;
+                }
+                remote["revision"] = 2;
+                if (!ignored) {
+                    auto form = remote.value("template").toObject();
+                    form["pending_v10_media"] = QJsonObject{{pid, scenario == "wrong-key" ? "CARG.05" : "EST.06"}};
+                    form["pending_v10_media_sizes"] = data["v10_draft_media_sizes"];
+                    remote["template"] = form;
+                }
+                if (lost)
+                    reply(socket, "503 Service Unavailable", {});
+                else
+                    reply(socket, "200 OK", remote);
+            } else if (request.startsWith("PUT " + path + "/photos/" + pid.toUtf8() + " ") &&
+                       manifests == 1 && request.contains(bytes) && !request.contains("name=\"replaces_id\"")) {
+                ++uploads;
+                reply(socket, "200 OK", {{"id", pid}, {"digest", digest}});
+            } else {
+                ++unexpected;
+                reply(socket, "409 Conflict", {});
+            }
+        });
+        client.m_syncIds = {id};
+        client.m_syncing = true;
+        client.syncNext(0);
+        CHECK(await([&] { return !client.m_syncing; }));
+        if (scenario == "truncated") {
+            CHECK(manifests == 0 && uploads == 0 && unexpected == 0);
+            CHECK(client.m_current.value("dirty").toBool() && client.m_current.value("revision") == 1);
+            CHECK(client.m_current.value("deleted_photos").toArray().contains("previous"));
+            CHECK(write(localFile, bytes));
+            return true;
+        }
+        if (lost) {
+            CHECK(manifests == 1 && uploads == 0 && client.m_current.value("dirty").toBool());
+            client.loadUser();
+            client.m_current = client.m_reports.value(id).toObject();
+            CHECK(client.m_current.value("_inflight_v10_draft_media").toObject().value(pid) == "EST.06");
+            client.m_syncIds = {id};
+            client.m_syncing = true;
+            client.syncNext(0);
+            CHECK(await([&] { return !client.m_syncing; }));
+        }
+        CHECK(manifests == 1 && unexpected == 0 && read(localFile) == bytes);
+        if (ignored || scenario == "wrong-key" || full) {
+            CHECK(uploads == 0 && client.m_current.value("revision") == local.value("revision").toInt() +
+                  (scenario == "v10-lost-full" ? 1 : 0));
+            CHECK(client.m_current.value("dirty").toBool() && client.m_current.value("_conflict").toBool());
+            CHECK(client.m_current.value("deleted_photos").toArray().contains("previous"));
+            CHECK(client.m_current.value("photos").toArray().size() == 1);
+            if (full) {
+                CHECK(resolveArchivedConflict(client, remote));
+                CHECK(unexpected == 0);
+            }
+            return true;
+        }
+        CHECK(uploads == 1 && !client.m_current["dirty"].toBool());
+        CHECK(!client.m_current.contains("_inflight_v10_draft_media"));
+        CHECK(!client.m_current.value("template").toObject().contains("pending_v10_media"));
+        CHECK(!client.m_current.value("template").toObject().contains("pending_v10_media_sizes"));
+        CHECK(client.m_current["deleted_photos"].toArray().isEmpty());
+        CHECK(client.m_current["photos"].toArray().size() == 2);
+        return true;
+    }
+
+    static bool historicalMediaSync(const QString &root) {
+        for (const QString key : {"EST.06", "CARG.05", "EST.01"})
+            CHECK(explicitRemovalSync(root + "/" + key, key));
+        for (const QString scenario : {"accepted", "lost", "ignored", "lost-ignored", "wrong-key",
+                                       "full", "v10-lost-full", "truncated"})
+            CHECK(archivedPhotoSync(root + "/" + scenario, scenario));
         return true;
     }
 
@@ -2170,11 +2782,13 @@ int main(int argc, char **argv) {
                     : mode == "signature" ? LemReviewTest::signature(root.path())
                     : mode == "rotation" ? LemReviewTest::rotation(root.path())
                     : mode == "rejected-closure" ? (LemReviewTest::rejectedClosure(root.path() + "/validation", 422)
-                                                   && LemReviewTest::rejectedClosure(root.path() + "/size", 413))
+                                                   && LemReviewTest::rejectedClosure(root.path() + "/size", 413)
+                                                   && LemReviewTest::pendingSyncStatus(root.path() + "/queue"))
                     : mode == "field-integrity" ? LemReviewTest::fieldIntegrity(root.path())
                     : mode == "revision-restore" ? LemReviewTest::revisionRestore(root.path() + "/restore") &&
                                                   LemReviewTest::cancelledCorrection(root.path() + "/retry")
                     : mode == "migration-sync" ? LemReviewTest::migrationSync(root.path()) &&
+                                                 LemReviewTest::historicalMediaSync(root.path() + "/v11") &&
                                                  LemReviewTest::offlineRetirement(root.path())
                     : mode == "evidence-sync" ? LemReviewTest::evidenceSync(root.path()) &&
                                                 LemReviewTest::queuedTransferService(root.path() + "/service") &&

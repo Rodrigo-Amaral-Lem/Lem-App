@@ -6,6 +6,73 @@ from pathlib import Path
 source=Path(__file__).with_name('test_report_tabs.py')
 exec(compile(source.read_text().partition('def run_tests():')[0],str(source),'exec'))
 
+def check_copy_controls():
+    def enabled(name):
+        return find_visual(w.contentItem(), name).isEnabled()
+
+    def select(index):
+        js(f"selectSection({index})")
+        QTest.qWait(40)
+
+    def update(**changes):
+        values.update(changes)
+        lem.changed.emit()
+        QTest.qWait(30)
+
+    copy_color = find_visual(w.contentItem(), "copyMeasurementsGroup").property("selectedColor")
+    assert copy_color != w.property("brandPrimary")
+    for section, action, scope in ((4, "copyMeasurementsGroup", "MAN"), (2, "copyQveGroup", "QVE")):
+        select(section)
+        assert find_visual(w.contentItem(), action).property("selectedColor") == copy_color
+        # A transfer on another report should leave the current report available.
+        update(downloadingPhotos=True, currentReportDownloadingPhotos=False)
+        trigger(action)
+        assert js("qveCopyDialog.scope") == scope
+        assert enabled("confirmGroupCopy")
+        update(currentReportDownloadingPhotos=True)
+        assert not enabled(action) and not enabled("confirmGroupCopy")
+        js("qveCopyDialog.accept()")
+        assert not measurement_copy_calls and not qve_copy_calls
+        update(downloadingPhotos=False, currentReportDownloadingPhotos=False)
+        trigger(action)
+        update(refreshing=True)
+        assert not enabled(action) and not enabled("confirmGroupCopy")
+        update(refreshing=False)
+        assert enabled("confirmGroupCopy")
+        trigger("cancelGroupCopy")
+
+    select(4)
+    trigger("copyMeasurementsGroup")
+    trigger("confirmGroupCopy")
+    assert measurement_copy_calls == ["other-report"]
+    update(copyingGroup="MAN")
+    assert not enabled("copyMeasurementsGroup")
+    assert not enabled("checkpoint_MAN.04") and not enabled("checkpoint_MAN.20")
+    assert enabled("checkpoint_MAN.19")
+    select(3)
+    assert enabled("checkpoint_EST.01")
+
+    select(2)
+    trigger("copyQveGroup")
+    trigger("confirmGroupCopy")
+    assert qve_copy_calls == ["other-report"]
+    update(queuedCopyGroup="QVE")
+    assert not enabled("copyQveGroup") and not enabled("checkpoint_QVE.01")
+    select(4)
+    assert not enabled("copyMeasurementsGroup") and not enabled("checkpoint_MAN.04")
+
+    update(copyingGroup="QVE", queuedCopyGroup="")
+    trigger("copyMeasurementsGroup")
+    trigger("confirmGroupCopy")
+    assert measurement_copy_calls == ["other-report", "other-report"]
+    update(queuedCopyGroup="MAN")
+    assert not enabled("copyMeasurementsGroup")
+    assert not enabled("checkpoint_MAN.04") and not enabled("checkpoint_MAN.20")
+    assert enabled("checkpoint_MAN.11") and enabled("checkpoint_MAN.19")
+    update(copyingGroup="", queuedCopyGroup="")
+    assert enabled("copyMeasurementsGroup") and enabled("checkpoint_MAN.04")
+
+
 def checks():
  try:
     w.setProperty('splashActive',False);w.setWidth(390);w.setHeight(844)
@@ -18,26 +85,10 @@ def checks():
     assert js('Measurements.format("MAN.18","OK")')=='OK'
     assert js('Measurements.format("MAN.18","NOK")')=='NOK'
     assert js('Measurements.format("MAN.18","124,4")')=='124,4 Ω'
-    trigger('copyMeasurementsGroup');QTest.qWait(30)
-    assert js('qveCopyDialog.scope')=='MAN'
-    js('qveCopyDialog.accept()');assert measurement_copy_calls==['other-report']
-    values['copyingGroup']='MAN';lem.changed.emit();QTest.qWait(20)
-    assert not find_visual(w.contentItem(),'checkpoint_MAN.04').property('enabled')
-    assert not find_visual(w.contentItem(),'checkpoint_MAN.20').property('enabled')
-    assert find_visual(w.contentItem(),'checkpoint_MAN.19').property('enabled')
-    js('selectSection(3)');QTest.qWait(20)
-    assert find_visual(w.contentItem(),'checkpoint_EST.01').property('enabled')
-    js('selectSection(2)');QTest.qWait(20)
-    assert find_visual(w.contentItem(),'copyQveGroup').property('enabled')
-    trigger('copyQveGroup');js('qveCopyDialog.accept()')
-    assert qve_copy_calls==['other-report']
-    values['copyingGroup']='QVE';lem.changed.emit();js('selectSection(4)');QTest.qWait(20)
-    assert find_visual(w.contentItem(),'copyMeasurementsGroup').property('enabled')
-    trigger('copyMeasurementsGroup');js('qveCopyDialog.accept()')
-    assert measurement_copy_calls==['other-report','other-report']
-    values['copyingGroup']='';lem.changed.emit()
+    check_copy_controls()
     js('selectSection(5)');QTest.qWait(30)
-    for key in ('CARG.01.01','CARG.05'):
+    assert not js('lem.sections.some(s => s.items.some(i => ["EST.06","CARG.05"].includes(i.id)))')
+    for key in ('CARG.01.01',):
         trigger('answer_'+key+'_NA');QTest.qWait(20)
         assert find_visual(w.contentItem(),'notes_'+key).isVisible()
         assert js(f'itemIssues(lem.sections[5].items.find(i=>i.id==="{key}")).join()').find('N/A')>=0

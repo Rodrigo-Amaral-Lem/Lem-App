@@ -45,6 +45,22 @@ public final class CameraFlowTest {
     }
 
     public static void main(String[] args) throws IOException {
+        File cache = Files.createTempDirectory("lem-camera-result").toFile();
+        File mailbox = new File(cache, "camera-result.json");
+        try {
+            // A directory in place of the mailbox forces an atomic rename failure.
+            require(mailbox.mkdir());
+            CameraFlow.publishResult(cache, "Ângela · ligação / field");
+            require("Ângela · ligação / field".equals(CameraFlow.takeUndeliveredResult()));
+            require(CameraFlow.takeUndeliveredResult() == null);
+            require(mailbox.delete());
+            CameraFlow.publishResult(cache, "next capture");
+            require(CameraFlow.takeUndeliveredResult() == null);
+            require("next capture".equals(Files.readString(mailbox.toPath())));
+        } finally {
+            Files.deleteIfExists(mailbox.toPath());
+            Files.deleteIfExists(cache.toPath());
+        }
         interruptedSelection();
         CameraFlow flow = new CameraFlow();
         require(flow.resume() == CameraFlow.OPEN_CAMERA);

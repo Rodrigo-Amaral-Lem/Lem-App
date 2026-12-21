@@ -17,7 +17,16 @@ env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_FORCE_STDERR_LOGGING='1')
 with TemporaryDirectory(prefix='bundle-native-') as folder:
     root = Path(folder)
     image = BytesIO(); Image.effect_noise((1200,900),90).convert('RGB').save(image,'PNG')
-    originals = {'photo':image.getvalue(), 'video':b'original-video-bytes' * 10000}
+    # Match the MP4 container and duration checks used on local originals.
+    # An opaque payload still lets us verify byte-for-byte preservation.
+    def box(kind, data):
+        return (8 + len(data)).to_bytes(4, 'big') + kind + data
+
+    movie_header = bytes(12) + (1000).to_bytes(4, 'big') + (5000).to_bytes(4, 'big')
+    movie = (box(b'ftyp', b'isom' + bytes(4)) +
+             box(b'moov', box(b'mvhd', movie_header)) +
+             box(b'mdat', b'original-video-bytes' * 10000))
+    originals = {'photo': image.getvalue(), 'video': movie}
     photos = []
     for pid, data in originals.items():
         path = root/pid; path.write_bytes(data)
@@ -90,13 +99,15 @@ with TemporaryDirectory(prefix='bundle-native-') as folder:
             name = f"{folder}/{media['checkpoint']}/{identifier}_{media['id']}.{ext}"
             assert zipped.read(name) == originals[original]
     # Every failure keeps an already chosen destination intact, with no partial ZIP.
-    for invalid in ('digest','missing','path','draft'):
+    for invalid in ('digest', 'missing', 'path', 'draft', 'video_size'):
         destination.write_bytes(b'KEEP')
         backup = json.loads(json.dumps(report))
         if invalid=='digest': report['photos'][0]['digest']='bad'
         if invalid=='missing': report['photos'][0]['path']=(root/'missing').as_uri()
         if invalid=='path': report['photos'][0]['id']='../escape'
         if invalid=='draft': report['status']='draft'
+        if invalid == 'video_size':
+            report['photos'][1]['size'] += 1
         assert run().returncode != 0, invalid
         assert destination.read_bytes()==b'KEEP', invalid
         report=backup

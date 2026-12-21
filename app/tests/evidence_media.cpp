@@ -46,7 +46,9 @@ struct LemReviewTest {
         if (!ReportPdf::render(pdfReport, &error).startsWith("%PDF-")) { qWarning() << error; return false; }
         c.removePhoto(movie["id"].toString());
         if (QFile::exists(QUrl(movie["path"].toString()).toLocalFile()) || !QFile::exists(video)) return false;
-        return c.m_current["photos"].toArray().size() == 1;
+        const auto remaining = c.m_current["photos"].toArray();
+        return c.message().startsWith("Vídeo removido") && remaining.size() == 1 &&
+               remaining.first().toObject()["id"] == replacement["id"];
     }
 };
 int main(int argc, char **argv) {

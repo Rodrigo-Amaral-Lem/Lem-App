@@ -16,6 +16,12 @@ attrs["loadUsers"] = Slot(name="loadUsers")(lambda self: None)
 attrs["loadCorrectiveContracts"] = Slot(str, name="loadCorrectiveContracts")(lambda self, sid: None)
 attrs["newOrderId"] = Slot(result=str, name="newOrderId")(lambda self: "request")
 attrs["refreshOrders"] = Slot(name="refreshOrders")(Slot(bool, name="refreshOrders")(lambda self, planner=False: None))
+attrs["prepareIntervention"] = Slot(str, result=str, name="prepareIntervention")(lambda self, key: "report-" + key)
+def request_report(self, target, report):
+    values.update(current={}, busy=True)
+    self.changed.emit()
+    return True
+attrs["openReport"] = Slot(str, str, result=bool, name="openReport")(request_report)
 attrs["interventionSaved"] = Signal(str, bool, str)
 created = []
 def create(self, key, body):
@@ -102,6 +108,101 @@ def check_assignment(person):
     trigger("jobsBack")
     trigger("jobsBack")
     print("PASS: delayed and reordered users, unavailable assignment, explicit handoff and removal")
+
+
+def check_delayed_reports(person):
+    def deliver(report):
+        assert js("lem.busy")
+        values.update(busy=False, current=dict(id=report, owner_id=person["id"], status="closed",
+                                               payload=dict(answers={}), photos=[]))
+        lem.changed.emit()
+        QTest.qWait(50)
+
+    values["interventions"] = [
+        dict(id=key, kind="corrective", reference="COR-" + key, external_id="P-" + key,
+             report_id="report-" + key, status="closed") for key in ("A", "B")]
+    values["workOrders"] = [
+        dict(id=key, code="OT-" + key, technicians=[person], started=True, start="2026-12-14",
+             due="2026-12-16", items=[dict(id="visit-" + key, kind="preventive", external_id="P-" + key,
+                 target=key, state="closed", report_id="closed-" + key, available=True, drafts=[])])
+        for key in ("one", "two")]
+    lem.changed.emit()
+
+    navigate("correctiveDestination")
+    trigger("job_A")
+    trigger("openJob")
+    assert js('pendingReportOpen.id === "report-A"')
+    trigger("jobsBack")
+    trigger("job_B")
+    deliver("report-A")
+    assert js('page === "interventions" && jobsPage.mode === "detail" && jobsPage.selectedId === "B"')
+    trigger("openJob")
+    deliver("report-B")
+    assert js('page === "report" && reportData.id === "report-B"')
+    js("navigateBack()")
+    assert js('page === "interventions" && jobsPage.selectedId === "B"')
+
+    navigate("ordersDestination")
+    trigger("order_one")
+    js('orderPage.openReport("one", "closed-one")')
+    assert js('pendingReportOpen.id === "closed-one"')
+    QTest.keyClick(w, Qt.Key.Key_Back)
+    QTest.qWait(50)
+    trigger("order_two")
+    deliver("closed-one")
+    assert js('page === "orders" && orderPage.mode === "detail" && orderPage.selectedId === "two"')
+    js('orderPage.openReport("two", "closed-two")')
+    deliver("closed-two")
+    assert js('page === "report" && reportData.id === "closed-two"')
+    js("navigateBack()")
+    assert js('page === "orders" && orderPage.selectedId === "two"')
+    print("PASS: delayed reports respect Back and the current intervention or order")
+
+
+def check_account_filters():
+    query = "Âncora São João · Service Praça"
+    values["contracts"][0].update(name=query)
+    values["chargers"][0]["details"]["address"] = query
+    lem.changed.emit()
+    navigate("contractsDestination")
+    field = control("contractDirectorySearch")
+    field.setProperty("text", query)
+    family = control("contractTypeFilter")
+    family.forceActiveFocus()
+    QTest.keyClick(w, Qt.Key.Key_Down)
+    assert js('directoryList.family === "preventive" && directoryList.count === 1')
+    js('page="catalog"')
+    control("catalogSearch").setProperty("text", query)
+    QTest.qWait(220)
+    pointer_click("catalogReportFilterButton")
+    pointer_click("catalogReportFilterButton_withoutReports")
+    js('navigateBack()')
+    assert js('page === "contracts" && directoryList.family === "preventive"')
+    assert field.property("text") == query
+    js('page="catalog"')
+    QTest.qWait(100)
+    assert js('catalogReportFilter === "withoutReports" && chargerList.count === 1')
+    assert control("catalogSearch").property("text") == query
+    # Even an already cleared field must not offer the previous user's text via Undo.
+    js('pcveSearch.text = "P-122"; pcveSearch.clear()')
+    assert js("pcveSearch.canUndo")
+    values.update(user={}, authenticated=False, contracts=[], chargers=[], current={})
+    lem.changed.emit()
+    QTest.qWait(50)
+    values.update(user=dict(id="new", name="Outra equipa", role="tech"), authenticated=True,
+                  contracts=[dict(id="contract", name="Segundo contrato")],
+                  chargers=[dict(id="other", external_id="PCVE-2", details={}, reports=[dict(id="r", status="draft")])])
+    lem.changed.emit()
+    QTest.qWait(100)
+    assert js('page === "contracts" && !directoryList.family && !directoryList.query && directoryList.count === 1')
+    assert family.property("currentIndex") == 0
+    js('page="catalog"')
+    QTest.qWait(220)
+    assert js('catalogReportFilter === "allIds" && chargerList.count === 1 && catalogRows[0].id === "other"')
+    for name in ("contractDirectorySearch", "catalogSearch", "pcveSearch"):
+        field = control(name)
+        assert not any(field.property(key) for key in ("text", "canUndo", "canRedo")), name
+    print("PASS: account change clears contract and charger filters, navigation preserves them")
 
 
 def check():
@@ -206,6 +307,8 @@ def check():
     QTest.qWait(150)
     assert js("legalSection.expanded && !serverSection.expanded")
     trigger("accountClose")
+    check_delayed_reports(person)
+    check_account_filters()
     assert not errors, errors
     print("PASS: role-aware menus, order search, linked OT, both request types, retry, Back and account sections")
 

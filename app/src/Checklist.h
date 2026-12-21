@@ -60,13 +60,91 @@ inline QString naNotesDefault(const QJsonObject &schema, const QString &key) {
     return {};
 }
 
+// Commissioning keeps the complete v10 question set under the v11 protocol.
+// Existing drafts use their frozen connector list and labels, never today's catalogue.
+inline bool commissioning(const QJsonObject &report) {
+    return report.value("snapshot").toObject().value("intervention").toObject().value("kind") == "commissioning";
+}
+
+inline bool retiredInV11(const QString &key) {
+    return key == "EST.06" || key == "CARG.05";
+}
+
+inline QJsonObject v11Template(QJsonObject schema, bool keepCommissioningItems) {
+    schema = QuestionIdentity::withDisplayCodes(schema);
+    schema["version"] = 11;
+    schema["layout_from_versions"] = QJsonArray{10};
+    if (keepCommissioningItems) return schema;
+
+    // Retain blank and evidence-only rows as well. Media and pending receipts
+    // use the permanent keys and need no remapping when a row moves to ANT.
+    QJsonArray sections, history, retired;
+    QSet<QString> codes;
+    for (const auto group : schema.value("sections").toArray()) {
+        auto section = group.toObject();
+        QJsonArray active;
+        for (const auto entry : section.value("items").toArray()) {
+            auto item = entry.toObject();
+            const auto code = QuestionIdentity::displayCode(item);
+            if (section.value("id") == "ANT") {
+                history.append(item);
+            } else if (retiredInV11(item.value("id").toString())) {
+                item["archived"] = true;
+                item["archive_version"] = 10;
+                item["original_code"] = code;
+                item["original_section"] = section.value("title").toString(section.value("id").toString());
+                item.remove("copy_group");
+                retired.append(item);
+                continue;
+            } else {
+                active.append(item);
+            }
+            codes.insert(code);
+        }
+        if (section.value("id") != "ANT") {
+            section["items"] = active;
+            sections.append(section);
+        }
+    }
+    int serial = 1;
+    for (const auto entry : retired) {
+        auto item = entry.toObject();
+        QString code;
+        do {
+            code = QStringLiteral("ANT.%1").arg(serial++, 3, 10, QLatin1Char('0'));
+        } while (codes.contains(code));
+        item["display_code"] = code;
+        history.append(item);
+    }
+    if (!history.isEmpty())
+        sections.append(QJsonObject{{"id", "ANT"}, {"title", QStringLiteral("ANT - Registos anteriores")},
+                                    {"items", history}});
+    schema["sections"] = sections;
+    return schema;
+}
+
+inline QJsonObject interventionTemplate(const QJsonObject &current, const QString &kind, QString *error) {
+    if (kind != "commissioning" || current.value("version") != 11) return current;
+    QFile file(":/shared/checklist-v10.json");
+    if (file.open(QIODevice::ReadOnly)) {
+        const auto previous = QJsonDocument::fromJson(file.readAll()).object();
+        if (previous.value("version") == 10) return v11Template(previous, true);
+    }
+    *error = QStringLiteral("Checklist de comissionamento indisponível.");
+    return {};
+}
+
 // Upgrade editable draft fields and optional notes while preserving closed history.
 inline QJsonObject migrateLegacyDraft(QJsonObject report) {
     auto schema = report["template"].toObject();
     const int version = schema.value("version").toInt();
-    if (report["status"] != "draft" || schema.value("frozen_upload").toBool() || version < 6 || version > 10) return report;
+    if (report["status"] != "draft" || schema.value("frozen_upload").toBool() || version < 6 || version > 11) return report;
     // Apply the same projection to editable answers and saved acknowledgements.
-    const auto archived = QuestionIdentity::historicalKeys(schema);
+    auto archived = QuestionIdentity::historicalKeys(schema);
+    if (version <= 10 && !commissioning(report)) {
+        archived.insert("EST.06");
+        archived.insert("CARG.05");
+    }
     MaintenanceMigration::transformPayloads(report, [archived, version](QJsonObject payload) {
         if (!payload.value("answers").isObject()) return payload;
         auto answers = payload.value("answers").toObject();
@@ -95,7 +173,7 @@ inline QJsonObject migrateLegacyDraft(QJsonObject report) {
         }
         return payload;
     });
-    if (version == 10) return report;
+    if (version >= 10) return report;
     if (version >= 8) return MaintenanceMigration::tripModeReport(report);
     auto sections = schema["sections"].toArray();
     for (int s = 0; s < sections.size(); ++s) {
@@ -254,7 +332,7 @@ inline QJsonObject correctedDraft(QJsonObject report) {
     report = migrateLegacyDraft(report);
     const auto schema = report.value("template").toObject();
     if (schema.value("version").toInt() == 10)
-        report["template"] = QuestionIdentity::withDisplayCodes(schema);
+        report["template"] = v11Template(schema, commissioning(report));
     return report;
 }
 

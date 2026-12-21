@@ -16,7 +16,7 @@
 struct LemReviewTest {
     static bool run(Lem &c, const QString &root, const QString &pdfPath) {
         c.demo();
-        CHECK(c.m_template["version"].toInt() == 10);
+        CHECK(c.m_template["version"].toInt() == 11);
         const auto sourceId = c.m_current["id"].toString();
         c.answer("QVE.01", "OK", "Botoneira comum");
         c.answer("QVE.02", "NOK", "Substituir contacto");
@@ -30,7 +30,7 @@ struct LemReviewTest {
         c.m_chargers.append(second);
         c.openReport("second-charger");
         const auto targetId = c.m_current["id"].toString();
-        c.answer("EST.06", "OK", "Não alterar");
+        c.answer("EST.07", "OK", "Não alterar");
         c.answer("QVE.01", "NA", "antigo");
         c.attach("QVE.04", QUrl::fromLocalFile(inputPath));
         const auto oldTargetPhoto = c.m_current["photos"].toArray()[0].toObject();
@@ -41,7 +41,7 @@ struct LemReviewTest {
         CHECK(c.m_copyScope.isEmpty());
         CHECK(c.m_current["id"].toString() == targetId);
         CHECK(c.m_current["payload"].toObject()["answers"].toObject()["QVE.02"].toObject()["notes"] == "Substituir contacto");
-        CHECK(c.m_current["payload"].toObject()["answers"].toObject()["EST.06"].toObject()["notes"] == "Não alterar");
+        CHECK(c.m_current["payload"].toObject()["answers"].toObject()["EST.07"].toObject()["notes"] == "Não alterar");
         CHECK(c.m_reports[sourceId].toObject()["payload"] == source["payload"]);
         CHECK(c.m_reports[sourceId].toObject()["photos"] == source["photos"]);
         const auto copiedPhoto = c.m_current["photos"].toArray()[0].toObject();

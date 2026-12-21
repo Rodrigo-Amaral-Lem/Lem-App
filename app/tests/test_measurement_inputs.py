@@ -4,6 +4,7 @@
 """QML input limits, typed comma/period, NA selection and live voltage NOK boundaries."""
 from pathlib import Path
 from shiboken6 import delete
+from PySide6.QtGui import QInputMethodEvent
 source=Path(__file__).with_name("test_report_tabs.py")
 prefix=source.read_text().partition("def run_tests():")[0]
 exec(compile(prefix,str(source),"exec"),globals())
@@ -102,6 +103,72 @@ assert values["current"]["payload"]["answers"]["MAN.07"]["value"]=="230 V"
 # Text fragments such as 'Não apli' cannot be entered with real keys or accepted.
 field.setProperty("text", "Não apli")
 assert not field.property("acceptableInput")
+# A review jump must not offer a verdict the reading will immediately reverse.
+values["current"]["template"] = {"version": 11}
+answers = values["current"]["payload"]["answers"]
+answers["MAN.11"] = {"value": "300 mA"}
+for key, reading, verdict, note in (
+    ("MAN.13", "501 mA", "NOK", "Proteção diferencial não dispara"),
+    ("MAN.20", "51 Ω", "OK",
+     "Valor de terra de proteção elevado mas dentro de limites para o calibre da proteção diferencial configurada"),
+):
+    answers[key] = {"value": reading, "assessment": verdict, "auto_assessment": verdict,
+                    "notes": note, "suggested_notes": note}
+    lem.changed.emit()
+    QTest.qWait(30)
+    if key == "MAN.13":
+        js("openReview()")
+        QTest.qWait(100)
+        trigger("reviewJump_MAN.13")
+        QTest.qWait(250)
+    opposite = "OK" if verdict == "NOK" else "NOK"
+    assert not find_visual(w.contentItem(), "answer_" + key + "_" + opposite).isEnabled()
+    assert find_visual(w.contentItem(), "answer_" + key + "_NA").isEnabled()
+    assert find_visual(w.contentItem(), "notes_" + key).property("text") == note
+
+# A custom delay still permits an override. A missing tester reading permits manual NOK.
+answers["MAN.12"] = {"value": "200 ms"}
+answers["MAN.14"] = {"value": "301 ms", "assessment": "NOK", "auto_assessment": "NOK"}
+answers["MAN.13"] = {"value": ""}
+lem.changed.emit()
+QTest.qWait(30)
+assert find_visual(w.contentItem(), "answer_MAN.14_OK").isEnabled()
+assert find_visual(w.contentItem(), "answer_MAN.13_NOK").isEnabled()
+
+# Old malformed drafts stay visible for correction. The UI must not display
+# an empty numeric field or silently treat an invalid ms setting as instantaneous.
+setting = find_visual(w.contentItem(), "checkpoint_MAN.12")
+issues = 'itemIssues(lem.sections[4].items.find(i=>i.id==="MAN.12")).length'
+for key, raw in (("MAN.11", "mA"), ("MAN.12", "ms"), ("MAN.13", "mA"), ("MAN.14", "ms"),
+                 ("MAN.12", " Seletivo ")):
+    answers[key] = {"value": raw}
+    lem.changed.emit()
+    QTest.qWait(20)
+    assert find_visual(w.contentItem(), "value_" + key).property("text") == raw
+    assert find_visual(w.contentItem(), "integerError_" + key).isVisible()
+    if key == "MAN.12":
+        assert js(issues) == 1
+        assert not find_visual(setting, "tripMode_I").property("checked")
+        assert not find_visual(setting, "tripMode_S").property("checked")
+
+# An input-method commit (including a paste) can include surrounding spaces.
+field = find_visual(setting, "value_MAN.12")
+field.forceActiveFocus()
+field.selectAll()
+event = QInputMethodEvent()
+event.setCommitString("  Seletivo  ")
+app.sendEvent(field, event)
+QTest.qWait(50)
+assert answers["MAN.12"]["value"] == "Seletivo"
+assert find_visual(setting, "tripMode_S").property("checked")
+assert not find_visual(w.contentItem(), "integerError_MAN.12").isVisible()
+assert js(issues) == 0
+assert find_visual(w.contentItem(), "answer_MAN.14_NOK").isEnabled()
+assert not find_visual(w.contentItem(), "answer_MAN.14_OK").isEnabled()
+answers["MAN.14"] = {"value": "501 ms", "assessment": "NOK", "auto_assessment": "NOK"}
+lem.changed.emit()
+QTest.qWait(20)
+assert not find_visual(w.contentItem(), "answer_MAN.14_OK").isEnabled()
 assert not errors,errors
 print("PASS: shared cases, integer mA, input precision, formatting, inclusive voltage limits, N-T >=50 and red NOK/NA UI")
 delete(engine)

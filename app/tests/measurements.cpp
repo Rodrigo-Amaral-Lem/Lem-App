@@ -53,7 +53,7 @@ int main(int argc,char **argv) {
             QJsonObject{{"id", "keep-one"}, {"checkpoint", "MAN.21"}},
             QJsonObject{{"id", "keep-two"}, {"checkpoint", "EST.10"}}}}};
     const auto upgraded = Checklist::correctedDraft(legacy);
-    CHECK(upgraded["template"].toObject()["version"] == 10);
+    CHECK(upgraded["template"].toObject()["version"] == 11);
     CHECK(Checklist::correctedDraft(upgraded) == upgraded);
     CHECK(upgraded["payload"] == upgraded["_inflight_payload"]);
     const auto migrated = upgraded["payload"].toObject()["answers"].toObject();
@@ -121,6 +121,11 @@ int main(int argc,char **argv) {
     client.answer("EST.15", "OK", "Sem POS"); CHECK(answer("EST.15")["notes"] == "Sem POS");
     client.answer("MAN.11", "1000", ""); client.answer("MAN.13", "500", "");
     CHECK(answer("MAN.13")["assessment"] == "NOK"); CHECK(MaintenanceRules::untouched(answer("MAN.13")));
+    // An impossible override must not dismiss the generated observation or
+    // change the journal just to arrive at the same calculated verdict.
+    const auto tripFailure = answer("MAN.13");
+    client.setAssessment("MAN.13", "OK");
+    CHECK(answer("MAN.13") == tripFailure);
     // N/A replaces the numeric-failure suggestion with its own reason; clearing
     // a reading must not leave an obsolete automatic observation behind.
     client.answer("MAN.13", "NA", answer("MAN.13")["notes"].toString());
@@ -143,6 +148,9 @@ int main(int argc,char **argv) {
     client.answer("MAN.20", "51", ""); CHECK(answer("MAN.20")["assessment"] == "NOK");
     client.answer("MAN.11", "300", ""); CHECK(answer("MAN.20")["assessment"] == "OK");
     CHECK(answer("MAN.20")["notes"] == MaintenanceRules::earthHighNote());
+    const auto earthWarning = answer("MAN.20");
+    client.setAssessment("MAN.20", "NOK");
+    CHECK(answer("MAN.20") == earthWarning);
     client.beginNotesEdit("MAN.20");
     client.answer("MAN.13", "250", "");
     CHECK(answer("MAN.20")["assessment"] == "OK" && answer("MAN.20")["notes"] == "");
@@ -245,7 +253,15 @@ int main(int argc,char **argv) {
     CHECK(client.message().contains(QStringLiteral("MAN.13: falta observação")));
     const auto customNote = QStringLiteral("Ângulo checked; ligação corrigida");
     client.answer("MAN.13", "500", customNote);
+    // A legacy editable draft can contain a pasted, non-canonical setting.
+    // The API and automatic verdict both require the exact mode.
+    client.answer("MAN.12", " Seletivo ", "");
+    client.finish();
+    CHECK(client.current()["status"] == "draft");
+    CHECK(client.message().contains(QStringLiteral("MAN.12: valor numérico inválido")));
+    client.answer("MAN.12", "Seletivo", "");
     client.finish(); CHECK(client.current()["status"]=="closed");
+    CHECK(answer("MAN.12")["value"] == "Seletivo");
     CHECK(answer("MAN.13")["notes"] == customNote);
     CHECK(client.current()["payload"].toMap()["answers"].toMap()["MAN.07"].toMap()["value"]=="206,99 V");
     CHECK(client.current()["payload"].toMap()["answers"].toMap()["MAN.20"].toMap()["value"]==QStringLiteral("Não Aplicável"));

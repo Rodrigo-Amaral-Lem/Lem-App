@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
@@ -16,6 +17,31 @@ final class CameraFlow {
     static final int NONE = 0, OPEN_CAMERA = 1, OPEN_PICKER = 2;
     int state = READY;
     boolean cameraLeft;
+
+    // Qt starts only one capture at a time. If the cache cannot accept the
+    // result, the Android and Qt threads can still exchange it in this process.
+    private static String undeliveredResult;
+
+    static synchronized void publishResult(File cache, String result) {
+        File temporary = new File(cache, "camera-result.tmp");
+        try {
+            try (FileOutputStream output = new FileOutputStream(temporary)) {
+                output.write(result.getBytes(StandardCharsets.UTF_8));
+                output.getFD().sync();
+            }
+            if (!temporary.renameTo(new File(cache, "camera-result.json")))
+                throw new IOException("Camera result save failed");
+        } catch (IOException | SecurityException error) {
+            undeliveredResult = result;
+            temporary.delete();
+        }
+    }
+
+    static synchronized String takeUndeliveredResult() {
+        String result = undeliveredResult;
+        undeliveredResult = null;
+        return result;
+    }
 
     int resume() {
         if (state == READY) {

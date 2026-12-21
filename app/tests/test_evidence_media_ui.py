@@ -38,6 +38,18 @@ video_calls = []
 def takeVideo(self, key): video_calls.append(key)
 attrs["takeVideo"] = Slot(str)(takeVideo)
 attrs["openVideo"] = Slot(str)(lambda self, key: None)
+attachment_calls = []
+signature_imports = []
+
+def attachMany(self, checkpoint, urls):
+    attachment_calls.append((values["current"]["id"], checkpoint, [url.toString() for url in urls]))
+
+def importSignature(self, checkpoint, url):
+    signature_imports.append((values["current"]["id"], checkpoint, url.toString()))
+    return True
+
+attrs["attachMany"] = Slot(str, "QVariantList")(attachMany)
+attrs["importSignature"] = Slot(str, QUrl, result=bool)(importSignature)
 Lem = type("Lem", (QObject,), attrs)''')
 exec(compile(prefix, str(source), "exec"), globals())
 station_section = next(i for i, section in enumerate(values["sections"]) if section["id"] == "EST")
@@ -190,6 +202,102 @@ def toggle_crop():
     QTest.qWait(30)
 
 
+def check_attachment_picker():
+    photo_url = QUrl.fromLocalFile(str(path)).toString()
+    clip = Path(__file__).with_name('evidence-clip.mp4').resolve()
+    video_url = QUrl.fromLocalFile(str(clip)).toString()
+
+    def gallery(kind, uri):
+        js(kind + 'Dialog.selectedFile=' + json.dumps(uri))
+        trigger('otherAttachments_EST.01')
+        trigger('chooseAttachment' + kind.title())
+        assert js(kind + 'Dialog.visible') and not js('reportBackShortcut.enabled')
+
+    def accept_stale(dialog):
+        lem.changed.emit()
+        js(dialog + '.accept()')
+        QTest.qWait(60)
+        assert js('attachmentUnavailableDialog.opened')
+        assert not attachment_calls and not signature_imports
+        js('attachmentUnavailableDialog.close()')
+        QTest.qWait(60)
+
+    w.setWidth(360)
+    w.setHeight(760)
+    js('androidCamera=true')
+    gallery('photo', photo_url)
+    QTest.keyClick(w, Qt.Key.Key_Back)
+    assert js('page === "report"')
+    js('photoDialog.reject()')
+    assert not attachment_calls and not js('attachmentUnavailableDialog.visible')
+
+    # Accepting an old selection must never add it to another editable draft.
+    gallery('photo', photo_url)
+    values['current']['id'] = 'another-report'
+    accept_stale('photoDialog')
+    values['current']['id'] = 'report-demo'
+    lem.changed.emit()
+    js(f'selectSection({station_section})')
+    QTest.qWait(80)
+    gallery('video', video_url)
+    values['current']['owner_id'] = 'another-tech'
+    accept_stale('videoDialog')
+    values['current']['owner_id'] = 'demo'
+    lem.changed.emit()
+
+    # Changing the active question and background transfers are not reasons
+    # to lose a selection for a still-editable item of the same draft.
+    gallery('photo', photo_url)
+    values['syncing'] = True
+    lem.changed.emit()
+    js('photoItem="EST.02"; photoDialog.accept()')
+    values['syncing'] = False
+    lem.changed.emit()
+    gallery('video', video_url)
+    js('videoDialog.accept()')
+    assert attachment_calls == [('report-demo', 'EST.01', [photo_url]), ('report-demo', 'EST.01', [video_url])]
+    attachment_calls.clear()
+
+    js('androidCamera=false')
+    js('photoDialog.selectedFile=' + json.dumps(photo_url))
+    trigger('addPhoto_EST.01')
+    js('photoDialog.accept()')
+    assert attachment_calls == [('report-demo', 'EST.01', [photo_url])]
+    attachment_calls.clear()
+    final_section = next(i for i, section in enumerate(values['sections']) if section['id'] == 'FIN')
+    js(f'selectSection({final_section})')
+    lem.answer('FIN.02', 'Técnico Ângelo / Field', '')
+    QTest.qWait(80)
+    js('signaturePhotoDialog.selectedFile=' + json.dumps(photo_url))
+    trigger('importSignature_FIN.02')
+    values['current']['status'] = 'closed'
+    accept_stale('signaturePhotoDialog')
+    values['current']['status'] = 'draft'
+    lem.changed.emit()
+    trigger('importSignature_FIN.02')
+    js('signaturePhotoDialog.accept()')
+    assert signature_imports == [('report-demo', 'FIN.02', photo_url)]
+    js(f'selectSection({station_section})')
+    QTest.qWait(80)
+
+
+def check_media_removal():
+    for key, title, prompt in [('movie', 'Remover vídeo?', 'Remover o vídeo'),
+                               ('picture', 'Remover fotografia?', 'Remover a fotografia')]:
+        trigger('removePhoto_' + key)
+        assert js('removePhotoDialog.title') == title
+        message = find_visual(w.contentItem(), 'removePhotoMessage').property('text')
+        assert message.startswith(prompt + ' do item ' + js('questionCode("EST.01")') + '?')
+        trigger('cancelRemovePhoto')
+        assert not removal_calls and len(values['current']['photos']) == 2
+
+    trigger('removePhoto_movie')
+    trigger('confirmRemovePhoto')
+    assert removal_calls == ['movie']
+    assert [photo['id'] for photo in values['current']['photos']] == ['picture']
+
+
+check_attachment_picker()
 w.setWidth(1100)
 w.setHeight(820)
 js('androidCamera=false')
@@ -330,12 +438,16 @@ assert js('cropDialog.opened')
 trigger('cancelPhotoCrop')
 QTest.qWait(70)
 
+js(f'selectSection({station_section})')
+QTest.qWait(80)
+check_media_removal()
 values['current']['status'] = 'closed'
 lem.changed.emit()
 QTest.qWait(70)
 edit_button = find_visual(w.contentItem(), 'editPhoto_picture')
 assert edit_button is None or not edit_button.isVisible()
 assert not errors, errors
+print('PASS: report-bound gallery and signature selections, cancelled and confirmed photo/video removal')
 print('PASS: temporary photo pinch and wheel zoom, mouse drag, unified editor, optional crop, rotation/crop gestures, all orientations, cancel/reset, guarded Save, image/draft controls')
 print('Previews:', PREVIEW_DIR)
 delete(engine)

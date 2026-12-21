@@ -107,6 +107,9 @@ QString ReportPdf::validate(const QJsonObject &report) {
         report["template"].toObject()["sections"].toArray().isEmpty() ||
         report["snapshot"].toObject()["charger"].toObject()["external_id"].toString().isEmpty())
         return "O report local não tem identificação, dados do carregador ou checklist completos.";
+    const auto missingHistory = EvidenceMedia::pendingHistoryError(report);
+    if (!missingHistory.isEmpty()) return missingHistory;
+
     QSet<QString> checkpoints;
     for (auto section : report["template"].toObject()["sections"].toArray())
         for (auto item : section.toObject()["items"].toArray())
@@ -115,10 +118,17 @@ QString ReportPdf::validate(const QJsonObject &report) {
         const auto photo = entry.toObject();
         if (!checkpoints.contains(photo["checkpoint"].toString()))
             return "Existe uma fotografia sem item válido no report.";
+        const auto code = QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString());
+        const auto size = photo["size"].toInteger();
+        const bool video = photo["mime"].toString().startsWith("video/");
         QFile file(pathFor(photo));
-        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0)
-            return "Falta a fotografia do item " + QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString()) +
-                   " neste dispositivo. Descarregue todas as fotografias antes de exportar offline.";
+        // A previously accepted image can still be shown with a warning.
+        // Videos have no rendered preview to make a damaged copy visible.
+        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 ||
+            ((video || !photo["uploaded"].toBool()) && size > 0 && file.size() != size))
+            return (video ? QStringLiteral("Vídeo em falta ou incompleto em ")
+                          : QStringLiteral("Fotografia em falta ou incompleta em ")) +
+                   code + ". Obtenha o original antes de exportar.";
     }
     return {};
 }
@@ -128,10 +138,10 @@ QByteArray ReportPdf::render(const QJsonObject &report, QString *error) {
     *error = validate(report); if (!error->isEmpty()) return {};
     for (const auto &entry : report["photos"].toArray()) {
         const auto photo = entry.toObject();
-        const auto mime = photo["mime"].toString();
-        if (!photo["uploaded"].toBool() && mime.startsWith("image/") &&
-            !EvidenceMedia::readableStoredPhoto(pathFor(photo), mime)) {
-            *error = "Fotografia incompleta em " + QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString()) + ". Obtenha o original antes de exportar.";
+        const auto issue = EvidenceMedia::localOriginalIssue(photo);
+        if (!issue.isEmpty()) {
+            *error = QuestionIdentity::displayCode(report["template"].toObject(), photo["checkpoint"].toString()) +
+                     ": " + issue;
             return {};
         }
     }

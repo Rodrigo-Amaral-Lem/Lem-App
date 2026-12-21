@@ -70,6 +70,14 @@ bool readableReport(const QJsonObject &report) {
            report.value("photos").isArray() && report.value("template").isObject() &&
            report.value("snapshot").isObject();
 }
+// Looking up a remote copy source used to insert null into the report map.
+// Refreshing contract presentations then persisted exactly these null fields.
+// Any additional field might carry unsent work and must keep the recovery guard.
+bool emptyCopySource(const QJsonObject &entry) {
+    return entry.size() == 3 && entry.value("charger_id").isNull() &&
+           entry.value("contract_id").isNull() && entry.value("snapshot").isNull();
+}
+
 // A malformed 0.5.3 refresh could persist only display/cache defaults under an
 // empty key. Recover that exact shape and keep the guard for any real data.
 bool emptyRefreshPlaceholder(QJsonObject entry) {
@@ -134,6 +142,7 @@ Lem::Lem(QString root, QObject *parent) : QObject(parent) {
     connect(this, &Lem::changed, this, [this] {
         if (m_notifiedCurrent != m_current) {
             m_notifiedCurrent = m_current;
+            if (m_reviewVisible) reviewCurrentEvidence();
             emit currentChanged();
         }
         const auto photos = m_current.value("photos").toArray();
@@ -410,17 +419,19 @@ void Lem::loadUser() {
             m_deletedReports.insert(id.toString());
         // Earlier versions could store null/ID-less placeholders (see releasePhotoSync).
         // A real report is always an object stored under its own ID.
-        for (const auto &key : m_reports.keys())
+        for (const auto &key : m_reports.keys()) {
+            const auto value = m_reports.value(key);
+            const auto report = value.toObject();
             // Only discard empty placeholders; retain non-empty damaged records
             // for recovery instead of silently deleting potentially unsent work.
-            if (m_reports.value(key).isNull() ||
-                (m_reports.value(key).isObject() && (m_reports.value(key).toObject().isEmpty() ||
-                 (key.isEmpty() && emptyRefreshPlaceholder(m_reports.value(key).toObject())))))
+            const bool placeholder = value.isObject() &&
+                (report.isEmpty() || (!key.isEmpty() && emptyCopySource(report)) ||
+                 (key.isEmpty() && emptyRefreshPlaceholder(report)));
+            if (value.isNull() || placeholder)
                 m_reports.remove(key);
-            else if (!m_reports.value(key).isObject() ||
-                     m_reports.value(key).toObject().value("id").toString() != key ||
-                     !readableReport(m_reports.value(key).toObject()))
+            else if (!value.isObject() || report.value("id").toString() != key || !readableReport(report))
                 m_localReadError = true;
+        }
     } else if (QFileInfo::exists(f.fileName())) {
         m_localReadError = true;
     }
@@ -1548,7 +1559,10 @@ bool Lem::openReport(QString chargerId, QString reportId) {
     details["external_id"] = charger["external_id"];
     if (charger.contains("station_id")) details["station_id"] = charger["station_id"];
     QString checklistError;
-    const auto configured = Checklist::forCharger(QJsonDocument::fromJson(f.readAll()).object(), details, &checklistError);
+    const auto form = Checklist::interventionTemplate(QJsonDocument::fromJson(f.readAll()).object(),
+                                                      job.value("kind").toString(), &checklistError);
+    if (!checklistError.isEmpty()) { status(checklistError); return false; }
+    const auto configured = Checklist::forCharger(form, details, &checklistError);
     if (!checklistError.isEmpty()) { status(checklistError); return false; }
     const auto answers = Checklist::initialAnswers(configured, details, m_user["name"].toString());
     const auto started = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
@@ -1760,6 +1774,10 @@ void Lem::setAssessment(QString key, QString assessment) {
     auto answer = answers[key].toObject();
     const int version = m_template["version"].toInt();
     const auto active = QuestionIdentity::activeAnswers(m_template, answers);
+    // A calculated verdict would be restored below. Reject the override before
+    // discarding its suggested note. Trip time has separate manual rules.
+    if (version >= 7 && key != "MAN.14" && MaintenanceRules::calculate(active, version).contains(key))
+        return;
     const bool fixedTrip = (version >= 9 && MaintenanceRules::instantaneousTrip(active))
                            || (version >= 10 && MaintenanceRules::selectiveTrip(active));
     if (key == "MAN.14" && fixedTrip &&
@@ -2244,7 +2262,9 @@ void Lem::removePhoto(QString photoId) {
     }
     removeCachedPhoto(removed);
     emit changed();
-    status("Fotografia removida do rascunho. Envio ao sair ou concluir o report.");
+    status(removed["mime"].toString().startsWith("video/")
+               ? "Vídeo removido do rascunho. Envio ao sair ou concluir o report."
+               : "Fotografia removida do rascunho. Envio ao sair ou concluir o report.");
 }
 
 // Called only after durable removal, including a retry once an upload releases its handle.
@@ -2278,7 +2298,8 @@ void Lem::takeCapture(QString key, bool video) {
         m_current["status"].toString() == "closed" || (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]))
         return;
     checkCameraResult();
-    if (QFile::exists(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+    if (!m_cameraResultFallback.isEmpty() ||
+        QFile::exists(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
                       "/camera-result.json")) {
         status("Existe uma captura pendente. Entre na conta do report original para a recuperar.");
         return;
@@ -2318,6 +2339,12 @@ void Lem::takeCapture(QString key, bool video) {
 // Delete a successful temporary capture only after the private report copy was saved.
 void Lem::checkCameraResult() {
 #ifdef Q_OS_ANDROID
+    if (m_cameraPending && !m_busy && m_cameraResultFallback.isEmpty()) {
+        const auto fallback = QJniObject::callStaticObjectMethod(
+            "pt/lem/app/CaptureActivity", "takeUndeliveredResult", "()Ljava/lang/String;");
+        if (fallback.isValid())
+            m_cameraResultFallback = fallback.toString().toUtf8();
+    }
     consumeCameraResult(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
 #endif
 }
@@ -2326,18 +2353,25 @@ void Lem::consumeCameraResult(const QString &cache) {
     if (m_busy)
         return;
     QFile result(cache + "/camera-result.json");
-    if (!result.open(QIODevice::ReadOnly))
+    const bool inMemory = !m_cameraResultFallback.isEmpty();
+    if (!inMemory && !result.open(QIODevice::ReadOnly))
         return;
-    auto data = QJsonDocument::fromJson(result.readAll()).object();
+    const auto data = QJsonDocument::fromJson(inMemory ? m_cameraResultFallback : result.readAll()).object();
     result.close();
     m_cameraPending = false;
+    const auto acknowledge = [&] {
+        if (inMemory)
+            m_cameraResultFallback.clear();
+        else
+            result.remove();
+    };
     if (data.isEmpty()) {
-        result.remove();
+        acknowledge();
         status("Resposta inválida da câmara.");
         return;
     }
     if (!data["error"].toString().isEmpty()) {
-        result.remove();
+        acknowledge();
         status(data["error"].toString());
         return;
     }
@@ -2349,7 +2383,7 @@ void Lem::consumeCameraResult(const QString &cache) {
         const auto directory = QFileInfo(cache + "/camera").canonicalFilePath();
         if (!captured.isEmpty() && !directory.isEmpty() && captured.startsWith(directory + '/'))
             QFile::remove(captured);
-        result.remove();
+        acknowledge();
         status("O report desta captura foi apagado; fotografia descartada.");
         return;
     }
@@ -2361,13 +2395,17 @@ void Lem::consumeCameraResult(const QString &cache) {
     const auto source = QFileInfo(data["path"].toString()).canonicalFilePath();
     const auto directory = QFileInfo(cache + "/camera").canonicalFilePath();
     if (source.isEmpty() || directory.isEmpty() || !source.startsWith(directory + '/')) {
-        result.remove();
+        acknowledge();
         status("Fotografia da câmara em falta.");
         return;
     }
     if (attachToReport(reportId, data["checkpoint"].toString(), QUrl::fromLocalFile(source), true)) {
         QFile::remove(source);
-        result.remove();
+        acknowledge();
+    } else if (inMemory) {
+        // The original still belongs to the camera cache. Never discard it
+        // when the private copy fails, even while the mailbox is unavailable.
+        m_cameraResultFallback.clear();
     } else {
         // Keep the source for diagnosis/recovery without retrying a rejected image every second.
         QFile::remove(cache + "/camera-result.failed.json");
@@ -2834,27 +2872,111 @@ bool Lem::receiveReplacement(const QString &oldId, const QString &newId) {
     return persist();
 }
 
+namespace {
+const QMap<QString, QString> identityFields{{"EST.02", "manufacturer"}, {"EST.03", "model"}, {"EST.04", "serial"}};
+
+QString answerTextIssue(const QJsonObject &item, const QJsonObject &answer, const QJsonObject &charger, int version) {
+    const auto id = item["id"].toString();
+    const auto value = answer["value"].toString();
+    const auto notes = answer["notes"].toString();
+    const auto notesLimit = item["kind"] == "notes" ? LEM_GENERAL_NOTE_CHARACTERS : LEM_ANSWER_CHARACTERS;
+    QStringList issues;
+
+    // The station limit applies only to changed, trimmed identity fields.
+    // Keep the existing UTF-16 length check there and count Unicode code points
+    // for the original report values, including whitespace and line breaks.
+    constexpr int identityLimit = 500;
+    const auto identity = value.trimmed();
+    if (version >= 4 && identityFields.contains(id) && identity.size() > identityLimit &&
+        !Measurements::notApplicable(identity) && identity != charger[identityFields.value(id)].toString().trimmed())
+        issues << QStringLiteral("A resposta pode ter até %1 caracteres.").arg(identityLimit);
+    else if (value.size() > LEM_ANSWER_CHARACTERS && value.toUcs4().size() > LEM_ANSWER_CHARACTERS)
+        issues << QStringLiteral("A resposta pode ter até %1 caracteres.").arg(LEM_ANSWER_CHARACTERS);
+    if (notes.size() > notesLimit && notes.toUcs4().size() > notesLimit)
+        issues << QStringLiteral("A observação pode ter até %1 caracteres.").arg(notesLimit);
+    return issues.join(" ");
+}
+} // namespace
+
+QVariantMap Lem::reviewTextIssues() const {
+    const auto answers = m_current["payload"].toObject()["answers"].toObject();
+    const auto charger = m_current["snapshot"].toObject()["charger"].toObject();
+    const int version = m_template["version"].toInt();
+    const auto archived = QuestionIdentity::historicalKeys(m_template);
+    QVariantMap issues;
+    for (const auto section : m_template["sections"].toArray()) {
+        for (const auto entry : section.toObject()["items"].toArray()) {
+            const auto item = entry.toObject();
+            const auto id = item["id"].toString();
+            if (archived.contains(id)) continue;
+            const auto issue = answerTextIssue(item, answers[id].toObject(), charger, version);
+            if (!issue.isEmpty()) issues.insert(id, issue);
+        }
+    }
+    return issues;
+}
+
+void Lem::setReviewVisible(bool visible) {
+    if (m_reviewVisible == visible) return;
+    m_reviewVisible = visible;
+    if (visible) {
+        reviewCurrentEvidence();
+        return;
+    }
+    // A later review of the same draft must recheck the files on disk.
+    ++m_reviewRequest;
+    m_reviewSource = {};
+    m_reviewingEvidence = false;
+    m_reviewEvidenceIssues.clear();
+    emit reviewEvidenceChanged();
+}
+
+void Lem::reviewCurrentEvidence() {
+    // Answers and progress notifications do not change the originals. Keep
+    // file reads and decoding off the QML thread while the review is open.
+    const QJsonObject source{{"id", m_current.value("id")}, {"photos", m_current.value("photos")},
+                             {"template", m_current.value("template")}};
+    if (m_reviewSource == source) return;
+    m_reviewSource = source;
+    const auto request = ++m_reviewRequest;
+    m_reviewingEvidence = true;
+    m_reviewEvidenceIssues.clear();
+    emit reviewEvidenceChanged();
+    auto watcher = new QFutureWatcher<QVariantMap>(this);
+    connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, request] {
+        watcher->deleteLater();
+        if (request != m_reviewRequest) return;
+        m_reviewEvidenceIssues = watcher->result();
+        m_reviewingEvidence = false;
+        emit reviewEvidenceChanged();
+    });
+    watcher->setFuture(QtConcurrent::run(&m_editPool, [source] {
+        return EvidenceMedia::reviewIssues(source);
+    }));
+}
+
 void Lem::finish() {
     if (!m_qveCopyTarget.isEmpty() || attachingFiles()) { status("Aguarde o fim da cópia ou da seleção de evidências antes de concluir."); return; }
     if (m_busy || m_current.isEmpty() || m_current["_conflict"].toBool() ||
         (!correctionAllowed(m_current) || m_current["owner_id"] != m_user["id"]) || m_current["status"].toString() == "closed")
         return;
+    // A file can disappear after review, including while the administrator
+    // is confirming a correction. Never use a cached review to commit a close.
+    const auto evidenceIssues = EvidenceMedia::reviewIssues(m_current);
+    if (!evidenceIssues.isEmpty()) {
+        const auto first = evidenceIssues.constBegin();
+        status(QuestionIdentity::displayCode(m_template, first.key()) + ": " + first.value().toString());
+        return;
+    }
     auto answers = m_current["payload"].toObject()["answers"].toObject();
     if (m_template["version"].toInt() >= 7) answers = assessCurrent(m_template, answers);
     auto photos = m_current["photos"].toArray();
     QStringList errors;
-    for (const auto &entry : photos) {
-        const auto photo = entry.toObject();
-        const auto mime = photo["mime"].toString();
-        if (!photo["uploaded"].toBool() && mime.startsWith("image/") &&
-            !EvidenceMedia::readableStoredPhoto(QUrl(photo["path"].toString()).toLocalFile(), mime))
-            errors << QuestionIdentity::displayCode(m_template, photo["checkpoint"].toString()) + ": substitua a fotografia incompleta pelo original";
-    }
     const auto archived = QuestionIdentity::historicalKeys(m_template);
     if (!archived.contains("MAN.11") && m_template["version"].toInt() >= 7 &&
         MaintenanceRules::reading(answers, "MAN.11") == 0)
         errors << QuestionIdentity::displayCode(m_template, "MAN.11") + ": o calibre configurado deve ser superior a zero";
-    const QMap<QString, QString> identityFields{{"EST.02", "manufacturer"}, {"EST.03", "model"}, {"EST.04", "serial"}};
+    const auto charger = m_current["snapshot"].toObject()["charger"].toObject();
     for (auto s : m_template["sections"].toArray())
         for (auto i : s.toObject()["items"].toArray()) {
             auto item = i.toObject();
@@ -2864,7 +2986,8 @@ void Lem::finish() {
             auto a = answers.value(id).toObject();
             auto value = a["value"].toString().trimmed();
             const auto measurementKey = m_template["version"].toInt() < 7 && Measurements::milliamp(id) ? Measurements::canonical(id) : item.value("measurement_key").toString(id);
-            const bool selective = item["trip_modes"].toBool() && value == "Seletivo";
+            // The server and the trip assessment both require the exact mode.
+            const bool selective = item["trip_modes"].toBool() && a["value"].toString() == "Seletivo";
             if (!selective && Measurements::digits(measurementKey) && !value.isEmpty()) {
                 bool valid = false;
                 const auto formatted = Measurements::format(measurementKey, value, &valid);
@@ -2887,13 +3010,8 @@ void Lem::finish() {
                 if (!signatureFound || signature["signed_by"].toString() != value)
                     errors << code + ": assinatura inválida; assine novamente";
             }
-            if (m_template["version"].toInt() >= 4 && identityFields.contains(id) && !Measurements::notApplicable(value) &&
-                value != m_current["snapshot"].toObject()["charger"].toObject()[identityFields.value(id)].toString().trimmed() && value.size() > 500)
-                errors << code + ": máximo 500 caracteres";
-            const auto notesLimit = item["kind"] == "notes" ? LEM_GENERAL_NOTE_CHARACTERS : LEM_ANSWER_CHARACTERS;
-            if (a["notes"].toString().toUcs4().size() > notesLimit ||
-                a["value"].toString().toUcs4().size() > LEM_ANSWER_CHARACTERS)
-                errors << code + ": texto demasiado longo";
+            const auto textIssue = answerTextIssue(item, a, charger, m_template["version"].toInt());
+            if (!textIssue.isEmpty()) errors << code + ": " + textIssue;
             if (item["kind"] == "status" && !a["value"].toString().isEmpty() &&
                 !QStringList{"OK", "NOK", "NA"}.contains(a["value"].toString()))
                 errors << code + ": escolha OK, NOK ou N/A";
@@ -3009,26 +3127,18 @@ bool Lem::prepareExport(QString kind) {
     if (m_current["correction"].toObject()["state"] == "editing") {
         status("Aguarde a confirmação da correção pelo servidor antes de exportar."); return false;
     }
-    if (kind == "pdf") {
-        const auto problem = ReportPdf::validate(m_current);
-        if (problem.isEmpty())
-            return true;
-        if (!m_token.isEmpty() && !m_current["dirty"].toBool())
-            return true;
-        status(problem);
-        return false;
+    if (kind != "pdf" && kind != "bundle") return false;
+    const auto problem = ReportPdf::validate(m_current);
+    if (problem.isEmpty()) return true;
+
+    // Server export can supply an accepted report's uncached originals. It
+    // cannot supply archived evidence still pending on another device.
+    const auto pending = m_current.value("template").toObject().value("pending_v10_media").toObject();
+    if (!m_current.value("dirty").toBool() && pending.isEmpty()) {
+        if (kind == "bundle") return online();
+        if (!m_token.isEmpty()) return true;
     }
-    if (kind == "bundle") {
-        if (ReportPdf::validate(m_current).isEmpty()) return true;
-        if (!online())
-            return false;
-        if (m_current["dirty"].toBool()) {
-            status(
-                "Faltam evidências neste dispositivo. Sincronize o report e descarregue-as antes de exportar o ZIP.");
-            return false;
-        }
-        return true;
-    }
+    status(problem);
     return false;
 }
 
@@ -3716,9 +3826,9 @@ void Lem::beginExcelImport(QUrl url, bool stationsOnly, QString idsContract, boo
 
 // Resolve cached contract identity and overlay the newest received presentation.
 QJsonObject Lem::withContractPresentation(QJsonObject report) const {
-    auto cid = report["contract_id"].toString();
-    if (cid.isEmpty()) cid = report["snapshot"].toObject()["contract"].toObject()["id"].toString();
-    const auto chargerId = report["charger_id"].toString();
+    auto cid = report.value("contract_id").toString();
+    if (cid.isEmpty()) cid = report.value("snapshot").toObject().value("contract").toObject().value("id").toString();
+    const auto chargerId = report.value("charger_id").toString();
     if (cid.isEmpty() && !chargerId.isEmpty()) {
         QSet<QString> matches;
         for (const auto &key : m_catalogues.keys())

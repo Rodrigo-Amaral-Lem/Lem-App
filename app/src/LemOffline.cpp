@@ -8,6 +8,7 @@
 // See docs/architecture.md for ordering and failure cases.
 
 #include "Lem.h"
+#include "EvidenceMedia.h"
 #include "Checklist.h"
 #include "SafeStorage.h"
 #include "NetworkSecurity.h"
@@ -32,6 +33,12 @@ QByteArray compact(QJsonObject o) {
 
 constexpr int orderStartRecheckMs = 30000;
 constexpr int maxPriorPutDigests = 8;
+const QString allUploadsConfirmed = QStringLiteral("Todos os envios confirmados pelo servidor");
+
+bool networkDisconnected() {
+    const auto *network = QNetworkInformation::instance();
+    return network && network->reachability() == QNetworkInformation::Reachability::Disconnected;
+}
 
 // Hash the bytes read by the multipart request. This avoids an extra blocking
 // pass over each large attachment. Qt can rewind the request for a retry.
@@ -99,7 +106,83 @@ bool retryableCorrectionIdentity(const QJsonObject &report) {
 
 bool historicalForm(const QJsonObject &report) {
     const int version = report["template"].toObject()["version"].toInt();
-    return version >= 6 && version <= 9;
+    return version >= 6 && version <= 10;
+}
+
+// Declare pending files at the first v11 write, before the retired rows
+// become immutable. An empty object also identifies a migrated offline draft
+// that has never been sent. Fresh reports omit the field altogether.
+QJsonValue v10DraftMedia(const QJsonObject &report) {
+    const auto schema = report.value("template").toObject();
+    if (schema.value("version") != 11) return QJsonValue::Undefined;
+    const auto history = QuestionIdentity::historicalKeys(schema);
+    if (!history.contains("EST.06") && !history.contains("CARG.05")) return QJsonValue::Undefined;
+    QJsonObject pending;
+    for (const auto entry : report.value("photos").toArray()) {
+        const auto photo = entry.toObject();
+        const auto key = photo.value("checkpoint").toString();
+        if (history.contains(key) && Checklist::retiredInV11(key) && !photo.value("uploaded").toBool())
+            pending[photo.value("id").toString()] = key;
+    }
+    return pending;
+}
+
+qint64 cachedPhotoSize(const QJsonObject &photo);
+
+enum class HistoricalMedia { Ready, NeedsDeclaration, RemovalConflict, WrongCheckpoint };
+
+const QString historicalRemovalMessage = QStringLiteral(
+    "A fotografia que pediu para remover pertence agora ao histórico e continua no servidor. "
+    "Para guardar o trabalho sem essa fotografia, crie um novo rascunho desta cópia.");
+const QString historicalManifestMessage = QStringLiteral(
+    "O servidor não confirmou as fotografias dos registos anteriores. O envio ficou pendente neste dispositivo.");
+
+// GET projects v10 before it is saved. Equal answers cannot acknowledge a
+// photo-only edit. Verify each ID and checkpoint on both GET and PUT replies.
+HistoricalMedia prepareHistoricalMedia(QJsonObject &report, const QJsonObject &remoteTemplate,
+                                       const QJsonArray &remotePhotos) {
+    const auto media = v10DraftMedia(report);
+    if (media.isUndefined()) return HistoricalMedia::Ready;
+    auto pending = media.toObject();
+    auto deleted = report.value("deleted_photos").toArray();
+    auto resolved = report.value("_ack_deleted").toArray();
+    const auto explicitRemovals = report.value("_explicit_photo_removals").toArray();
+    const auto photos = report.value("photos").toArray();
+    for (const auto &entry : remotePhotos) {
+        const auto photo = entry.toObject();
+        const auto id = photo.value("id").toString();
+        const auto key = photo.value("checkpoint").toString();
+        if (pending.contains(id)) {
+            if (pending.value(id) != key) return HistoricalMedia::WrongCheckpoint;
+            pending.remove(id);
+        }
+        if (deleted.isEmpty() || !Checklist::retiredInV11(key)) continue;
+        const auto removal = std::find(deleted.begin(), deleted.end(), QJsonValue(id));
+        if (removal == deleted.end()) continue;
+
+        // Only a known predecessor of a retained edit may stay alongside its
+        // replacement. An explicit removal (or an ambiguous older journal)
+        // needs a user decision, even if a different edit shares the checkpoint.
+        const bool predecessor = std::any_of(photos.begin(), photos.end(), [&](const auto &value) {
+            const auto edit = value.toObject();
+            return edit.value("checkpoint") == key && edit.value("_replaces_photo_ids").toArray().contains(id);
+        });
+        if (explicitRemovals.contains(id) || !predecessor)
+            return HistoricalMedia::RemovalConflict;
+        deleted.erase(removal);
+        resolved.append(id);
+    }
+    const auto registered = remoteTemplate.value("pending_v10_media").toObject();
+    for (auto it = pending.constBegin(); it != pending.constEnd(); ++it)
+        if (registered.value(it.key()) != it.value()) return HistoricalMedia::NeedsDeclaration;
+
+    // A GET may confirm an earlier v10 write before the new declaration is
+    // accepted. Keep the original out of the backup until both versions fit.
+    if (!resolved.isEmpty()) {
+        report["deleted_photos"] = deleted;
+        report["_ack_deleted"] = resolved;
+    }
+    return HistoricalMedia::Ready;
 }
 
 bool pendingHistoricalCorrection(const QJsonObject &report) {
@@ -373,10 +456,23 @@ void Lem::reportSyncBoundary() {
     const auto report = m_reports.value(id).toObject();
     if (!releasePhotoSync(id))
         return;
+    // A copy may still be downloading when the user returns to the catalogue.
+    // Its journal must inherit this release unless another edit takes a new hold.
+    if (!id.isEmpty() && id == m_qveCopyTarget) {
+        m_releaseCopyOnExit = true;
+        emit changed();
+    }
+    if (report["_defer_photo_sync"].toBool())
+        scheduleReleasedReport(report);
+    else
+        scheduleSync(1500);
+}
+
+void Lem::scheduleReleasedReport(const QJsonObject &report) {
     scheduleSync(1500);
     // The technician can lock the screen before the short upload timer fires.
     // Protect only a newly released draft, never an idle network backoff.
-    if (report["_defer_photo_sync"].toBool() && report["dirty"].toBool() &&
+    if (report["dirty"].toBool() &&
         report["owner_id"] == m_user.value("id") && !report["_conflict"].toBool() &&
         !report.contains("_contract_unavailable") && correctionAllowed(report) &&
         !m_syncing && m_autoSync.isActive() && m_retryNotBefore <= QDateTime::currentMSecsSinceEpoch()) {
@@ -437,6 +533,66 @@ void Lem::reconcileContractSync(bool fromManualSync) {
     if (resumed) scheduleSync(1500);
 }
 
+QString Lem::message() const {
+    // Editing a draft can queue new work without posting another notification.
+    // Retire only the previous all-clear, preserving errors and other notices.
+    if (m_message == allUploadsConfirmed && authenticated() && pendingCount() > 0)
+        return syncState();
+    return m_message;
+}
+
+// An idle queue can change after the last batch, for example when a technician
+// fixes a rejected draft. Derive the notice without releasing any retry guards.
+QString Lem::syncState() const {
+    if (m_syncing || !authenticated())
+        return m_syncState;
+
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    int blocked = 0;
+    bool held = false;
+    bool waitingForOrder = false;
+    bool ready = false;
+    for (auto it = m_reports.constBegin(); it != m_reports.constEnd(); ++it) {
+        const auto report = it.value().toObject();
+        // A suspended contract also blocks clean cached reports. Only dirty
+        // reports contribute to the pending count and its attention notice.
+        if (!report["dirty"].toBool())
+            continue;
+        const auto rejection = m_syncConflicts.constFind(it.key());
+        const bool stillRejected = rejection != m_syncConflicts.cend() &&
+            (!rejection.value() || report["_edit_seq"].toInteger() <= *rejection.value());
+        if (stillRejected || report.contains("_contract_unavailable") || report["_conflict"].toBool() ||
+            report["owner_id"] != m_user["id"] || !correctionAllowed(report)) {
+            ++blocked;
+        } else if (report["_defer_photo_sync"].toBool()) {
+            held = true;
+        } else {
+            const auto remaining = report["_order_start_retry_at"].toInteger() - now;
+            if (remaining > 0 && remaining <= orderStartRecheckMs)
+                waitingForOrder = true;
+            else
+                ready = true;
+        }
+    }
+
+    QStringList reasons;
+    if (blocked == 1)
+        reasons << "1 report precisa de atenção";
+    else if (blocked > 1)
+        reasons << QString::number(blocked) + " reports precisam de atenção";
+    if (waitingForOrder)
+        reasons << "A aguardar o início da ordem · guardado no dispositivo";
+    if (held)
+        reasons << "Guardado no dispositivo · envio ao sair ou concluir o report";
+    if (ready && networkDisconnected())
+        reasons << "Sem rede · guardado no dispositivo";
+    else if (ready && (m_waitingForRoute || m_retryNotBefore > now))
+        reasons << "Envio pendente · nova tentativa automática";
+    if (!reasons.isEmpty())
+        return reasons.join('\n');
+    return ready ? "Alterações locais pendentes de envio" : "Sem envios pendentes";
+}
+
 // Select eligible dirty reports. Manual send releases photograph holds and can
 // recheck a correction's identity conflict. Ownership/revision conflicts stay protected.
 void Lem::startSync(bool manual) {
@@ -483,10 +639,7 @@ void Lem::startSync(bool manual) {
             online();
         return;
     }
-    if (!manual && QNetworkInformation::instance() &&
-        QNetworkInformation::instance()->reachability() ==
-            QNetworkInformation::Reachability::Disconnected) {
-        m_syncState = "Sem rede · guardado no dispositivo";
+    if (!manual && networkDisconnected()) {
         scheduleSync(30000);
         emit changed();
         return;
@@ -537,16 +690,8 @@ void Lem::startSync(bool manual) {
         }
     }
     if (ids.isEmpty()) {
-        m_syncState =
-            pendingCount()
-                ? (m_syncConflicts.isEmpty()
-                       ? "Guardado no dispositivo · envio ao sair ou concluir o report"
-                       : "Existem reports que precisam de atenção")
-                : "Sem envios pendentes";
-        if (nextOrderRetry) {
-            if (m_syncConflicts.isEmpty()) m_syncState = "A aguardar o início da ordem · guardado no dispositivo";
+        if (nextOrderRetry)
             scheduleSync(int(qMin(nextOrderRetry - now, qint64(orderStartRecheckMs))));
-        }
         // Start the receive pass before announcing the idle queue. An intervening
         // idle signal would stop the service while the screen is locked.
         if (manual) refreshContracts(true);
@@ -776,15 +921,15 @@ bool Lem::mergeSync(QJsonObject sent, bool complete, QJsonValue serverPhotos, bo
         }
         photos[i] = p;
     }
-    if (serverPhotos.isArray())
-        photos = reconcilePhotos(photos, serverPhotos.toArray(), latest["deleted_photos"].toArray());
-    latest["photos"] = photos;
     auto deleted = latest["deleted_photos"].toArray();
     const auto ackDeleted = sent["_ack_deleted"].toArray();
     for (int i = deleted.size() - 1; i >= 0; --i)
         if (ackDeleted.contains(deleted[i]))
             deleted.removeAt(i);
     latest["deleted_photos"] = deleted;
+    if (serverPhotos.isArray())
+        photos = reconcilePhotos(photos, serverPhotos.toArray(), deleted);
+    latest["photos"] = photos;
     if (latest.contains("_explicit_photo_removals")) {
         QJsonArray outstanding;
         for (const auto &entry : latest["_explicit_photo_removals"].toArray())
@@ -803,8 +948,10 @@ bool Lem::mergeSync(QJsonObject sent, bool complete, QJsonValue serverPhotos, bo
     if (sent["_ack_replacement"].isObject() &&
         sent["_ack_replacement"] == latest["_inflight_photo_replacement"])
         latest.remove("_inflight_photo_replacement");
-    if (complete || latest["revision"] != previous["revision"])
+    if (complete || latest["revision"] != previous["revision"]) {
         latest.remove("_prior_put_digests");
+        latest.remove("_inflight_v10_draft_media");
+    }
     if (complete) {
         latest.remove("_order_start_retry_at");
         bool uploaded = true;
@@ -884,11 +1031,7 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
         m_retryNotBefore = 0;
         m_syncReport.clear();
         m_syncIds.clear();
-        m_syncState = pendingCount() ? "Alterações locais pendentes de envio"
-                                     : "Todos os envios confirmados pelo servidor";
-        if (!m_syncConflicts.isEmpty())
-            m_syncState = QString::number(m_syncConflicts.size()) +
-                          " report(s) precisam de atenção; restantes envios tratados";
+        m_syncState = pendingCount() ? syncState() : allUploadsConfirmed;
         cleanPhotoCache();
         status(notice.isEmpty() ? m_syncState : notice);
         scheduleSync(1500);
@@ -940,6 +1083,24 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
             syncNext(index + 1);
             return;
         }
+        // The server must reserve space for the retained original and the
+        // edited file. Never declare a truncated or missing local attachment.
+        const auto media = v10DraftMedia(local);
+        const auto pending = media.toObject();
+        QJsonObject sizes;
+        if (!pending.isEmpty()) {
+            for (const auto &entry : local.value("photos").toArray()) {
+                const auto photo = entry.toObject();
+                const auto pid = photo.value("id").toString();
+                if (!pending.contains(pid)) continue;
+                const auto size = cachedPhotoSize(photo);
+                if (size <= 0) {
+                    syncFailed(422, "Fotografia histórica local em falta ou incompleta. Envio pendente conservado.");
+                    return;
+                }
+                sizes[pid] = size;
+            }
+        }
         auto latest = m_reports[id].toObject();
         // Durable record permits recovery of a PUT whose response was lost, even if
         // the technician has typed newer answers while that PUT was in flight.
@@ -962,6 +1123,11 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
         }
         latest["_inflight_payload"] = local["payload"];
         latest["_inflight_revision"] = expected;
+        // A pre-upgrade PUT may have the same answers but no declaration.
+        if (pending.isEmpty())
+            latest.remove("_inflight_v10_draft_media");
+        else
+            latest["_inflight_v10_draft_media"] = pending;
         m_reports[id] = latest;
         if (m_current.value("id").toString() == id)
             m_current = latest;
@@ -975,6 +1141,7 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
         QJsonValue identityAtStart = local.value("_station_identity_at_start");
         if (local["revision"].toInt() == 0 && local["status"] == "draft")
             identityAtStart = stationIdentity(local["snapshot"].toObject()["charger"].toObject());
+        const QJsonValue mediaSizes = sizes.isEmpty() ? QJsonValue(QJsonValue::Undefined) : QJsonValue(sizes);
         m_routeChangedDuringRequest = false;
         request("PUT", "/api/reports/" + id,
                     compact({{"charger_id", local["charger_id"]},
@@ -982,6 +1149,8 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
                              {"work_item_id", local.value("_order_item")},
                              {"base_revision", local["revision"]},
                              {"checklist_version", local["template"].toObject()["version"]},
+                             {"v10_draft_media", media},
+                             {"v10_draft_media_sizes", mediaSizes},
                              {"frozen_history", local["status"] == "closed" && historicalForm(local) && !pendingHistoricalCorrection(local)},
                              {"load_test_connectors", local["template"].toObject()["load_test_connectors"]},
                              {"status", "draft"},
@@ -994,6 +1163,13 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
                             // Leave the in-flight journal at its previous base. GET on
                             // retry must prove which payload the server accepted.
                             syncFailed(0, "A revisão recebida não confirma este envio. A verificar novamente.");
+                            return;
+                        }
+                        const auto mediaState = prepareHistoricalMedia(
+                            local, saved.value("template").toObject(), saved.value("photos").toArray());
+                        if (mediaState != HistoricalMedia::Ready) {
+                            syncFailed(409, mediaState == HistoricalMedia::RemovalConflict
+                                ? historicalRemovalMessage : historicalManifestMessage);
                             return;
                         }
                         for (const auto &key : {"revision", "snapshot", "template", "started"})
@@ -1111,7 +1287,7 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
         // payload and evidence checkpoints for an ordinary historical closure.
         auto receipts = r;
         if (r["status"] == "closed" && historicalForm(r) &&
-            remoteTemplate["version"].toInt() == 10 && !remoteTemplate["frozen_upload"].toBool())
+            remoteTemplate["version"].toInt() == 11 && !remoteTemplate["frozen_upload"].toBool())
             receipts = editableProjection(r);
         const auto storedPayload = remote.value("stored_payload");
         const auto matchesReceipt = [&remote, &storedPayload](const QJsonValue &saved) {
@@ -1224,7 +1400,7 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
             return;
         }
         const auto originals = remote["payload"].toObject().value("retired_answers").toObject();
-        if (r["template"].toObject()["version"] == 10 && !originals.isEmpty() &&
+        if (r["template"].toObject()["version"] == 11 && !originals.isEmpty() &&
             r["payload"].toObject().value("retired_answers") != originals) {
             // Validate both snapshots before changing either durable copy. A
             // newer local edit during GET must survive the following receipt.
@@ -1245,9 +1421,29 @@ void Lem::syncNext(int index, QString notice, bool checkingPut) {
         // and clear the server's frozen-upload marker before evidence is sent.
         const auto localTemplate = r["template"].toObject();
         const bool needsVisitBinding = r["_order_item"].isString() && !remote["work_item_id"].isString();
-        const bool sameForm = !needsVisitBinding && r["_conflict_kind"] != "order_scope" &&
+        const auto mediaState = prepareHistoricalMedia(r, remoteTemplate, remotePhotos);
+        if (mediaState == HistoricalMedia::RemovalConflict) {
+            syncFailed(409, historicalRemovalMessage);
+            return;
+        }
+        const bool missingReceipt = lostAck && r.value("_inflight_v10_draft_media").isObject() &&
+                                    mediaState == HistoricalMedia::NeedsDeclaration;
+        if (mediaState == HistoricalMedia::WrongCheckpoint || missingReceipt) {
+            syncFailed(409, historicalManifestMessage);
+            return;
+        }
+        const bool sameForm = !needsVisitBinding && mediaState == HistoricalMedia::Ready &&
+            r["_conflict_kind"] != "order_scope" &&
             remoteTemplate["version"] == localTemplate["version"] &&
             remoteTemplate["frozen_upload"].toBool() == localTemplate["frozen_upload"].toBool();
+        // A peer may have sent a declared file without advancing the revision.
+        // Keep the current manifest in the local copy, including after a lost PUT.
+        if (sameForm) {
+            auto form = localTemplate;
+            for (const auto key : {"pending_v10_media", "pending_v10_media_sizes"})
+                form[key] = remoteTemplate.value(key);
+            r["template"] = form;
+        }
         r["_inflight_delete_payload"] = remote.value("payload");
         r["_server_photos"] = remotePhotos;
         // Persist the confirmed base before a newer PUT replaces its receipt.
@@ -1301,10 +1497,13 @@ void Lem::syncPhotos(int index, QJsonObject r, int photoIndex) {
     }
     // An edit before the first upload is a new attachment on the server.
     // Only a remote predecessor requires priority over the deletion queue.
-    const auto remoteOriginal = [&remotePhotos](const QJsonArray &predecessors) {
+    const auto archived = QuestionIdentity::historicalKeys(r.value("template").toObject());
+    const auto remoteOriginal = [&remotePhotos, &archived](const QJsonArray &predecessors) {
         if (predecessors.isEmpty()) return QString{};
         for (const auto &entry : remotePhotos) {
-            const auto remoteId = entry.toObject().value("id");
+            const auto photo = entry.toObject();
+            if (archived.contains(photo.value("checkpoint").toString())) continue;
+            const auto remoteId = photo.value("id");
             if (predecessors.contains(remoteId)) return remoteId.toString();
         }
         return QString{};
@@ -1463,6 +1662,20 @@ void Lem::syncPhotos(int index, QJsonObject r, int photoIndex) {
                 }
                 p["uploaded"] = true;
                 p["digest"] = ack["digest"];
+                // Only a verified digest completes this device's declaration.
+                auto form = r.value("template").toObject();
+                const auto pid = p.value("id").toString();
+                if (form.value("pending_v10_media").toObject().value(pid) == p.value("checkpoint")) {
+                    for (const auto key : {"pending_v10_media", "pending_v10_media_sizes"}) {
+                        auto pending = form.value(key).toObject();
+                        pending.remove(pid);
+                        if (pending.isEmpty())
+                            form.remove(key);
+                        else
+                            form[key] = pending;
+                    }
+                    r["template"] = form;
+                }
                 photos[uploadIndex] = p;
                 r["photos"] = photos;
                 if (mergeSync(r))
@@ -1778,10 +1991,15 @@ QString cachedPhotoPath(const QJsonObject &photo) {
     return url.isLocalFile() ? url.toLocalFile() : url.toString();
 }
 
-bool hasPhotoBytes(const QJsonObject &photo) {
+qint64 cachedPhotoSize(const QJsonObject &photo) {
     const QFileInfo file(cachedPhotoPath(photo));
     const auto expected = photo["size"].toInteger();
-    return file.isFile() && !file.isSymLink() && file.size() > 0 && (expected <= 0 || file.size() == expected);
+    if (!file.isFile() || file.isSymLink() || (expected > 0 && file.size() != expected)) return 0;
+    return file.size();
+}
+
+bool hasPhotoBytes(const QJsonObject &photo) {
+    return cachedPhotoSize(photo) > 0;
 }
 
 // Compare bytes off the controller thread. Copies have new IDs and the
@@ -2413,6 +2631,11 @@ void Lem::copyLocalReport() {
     if (reportActionBlocked() || m_current.isEmpty() || m_user.isEmpty())
         return;
     const auto source = m_current;
+    const auto missingHistory = EvidenceMedia::pendingHistoryError(source);
+    if (!missingHistory.isEmpty()) {
+        status(missingHistory);
+        return;
+    }
     const auto sourceId = source.value("id").toString();
     const auto summary = photoDownloadSummary();
     if (summary["unavailable"].toInt()) {
@@ -2475,6 +2698,7 @@ void Lem::copyLocalReport() {
         p["path"] = QUrl::fromLocalFile(target).toString();
         p["uploaded"] = false;
         p.remove("digest");
+        p.remove("_replaces_photo_ids");
         photos.append(p);
     }
     for (const auto &field : {"signatures", "legacy_signatures"}) {
@@ -2500,6 +2724,23 @@ void Lem::copyLocalReport() {
         }
         if (payload.contains(field)) payload[field] = signatures;
     }
+    // Manifest IDs belong to the source report. Rebind only files actually
+    // present in the verified backup; never make a missing attachment vanish.
+    auto form = copy.value("template").toObject();
+    for (const auto field : {"pending_v10_media", "pending_v10_media_sizes"}) {
+        const auto pending = form.value(field).toObject();
+        if (pending.isEmpty()) continue;
+        QJsonObject remapped;
+        for (auto it = pending.constBegin(); it != pending.constEnd(); ++it) {
+            if (!copiedPhotoIds.contains(it.key())) {
+                status("Faltam fotografias dos registos anteriores. A cópia não foi criada e o original foi conservado.");
+                return;
+            }
+            remapped[copiedPhotoIds.value(it.key()).toString()] = it.value();
+        }
+        form[field] = remapped;
+    }
+    copy["template"] = form;
     copy["payload"] = payload;
     copy["photos"] = photos;
     m_busy = true;

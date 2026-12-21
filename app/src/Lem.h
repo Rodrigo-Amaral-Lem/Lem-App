@@ -44,6 +44,7 @@ class Lem : public QObject {
     Q_PROPERTY(QVariantList operationTransfers READ operationTransfers NOTIFY operationChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString copyingGroup READ copyingGroup NOTIFY changed)
+    Q_PROPERTY(QString queuedCopyGroup READ queuedCopyGroup NOTIFY changed)
     Q_PROPERTY(bool attachingFiles READ attachingFiles NOTIFY changed)
     Q_PROPERTY(bool saving READ saving NOTIFY localSaveStateChanged)
     Q_PROPERTY(bool localSaveError READ localSaveError NOTIFY localSaveStateChanged)
@@ -85,6 +86,9 @@ class Lem : public QObject {
     Q_PROPERTY(QVariantMap stationEditResult READ stationEditResult NOTIFY changed)
     Q_PROPERTY(QVariantMap current READ current NOTIFY currentChanged)
     Q_PROPERTY(QVariantMap photosByCheckpoint READ photosByCheckpoint NOTIFY photosChanged)
+    Q_PROPERTY(QVariantMap reviewTextIssues READ reviewTextIssues NOTIFY currentChanged)
+    Q_PROPERTY(QVariantMap reviewEvidenceIssues READ reviewEvidenceIssues NOTIFY reviewEvidenceChanged)
+    Q_PROPERTY(bool reviewingEvidence READ reviewingEvidence NOTIFY reviewEvidenceChanged)
     Q_PROPERTY(QVariantList sections READ sections NOTIFY sectionsChanged)
     Q_PROPERTY(QVariantMap importInfo READ importInfo NOTIFY changed)
     Q_PROPERTY(QVariantMap importPreview READ importPreview NOTIFY changed)
@@ -116,12 +120,11 @@ class Lem : public QObject {
         return m_server;
     }
     void setServer(QString);
-    QString message() const {
-        return m_message;
-    }
+    QString message() const;
     QVariantMap operationStatus() const;
     QVariantList operationTransfers() const;
     QString copyingGroup() const { return m_copyScope; }
+    QString queuedCopyGroup() const { return m_pendingCopyScope; }
     bool attachingFiles() const { return !m_attachReport.isEmpty(); }
     bool busy() const {
         return m_busy;
@@ -139,7 +142,7 @@ class Lem : public QObject {
         // to upload. A retry timer after a transfer failure can run unprotected.
         const bool queuedUpload = (m_manualSyncRequested || m_resumingUploads) && m_autoSync.isActive();
         return m_syncing || m_refreshing || m_stationCatalogueLoading ||
-               evidenceDownloadActive() || queuedUpload;
+               evidenceDownloadActive() || queuedUpload || m_releaseCopyOnExit;
     }
     bool needsTransferService() const {
         // Protect validation for a visible upload without authorizing report
@@ -167,9 +170,7 @@ class Lem : public QObject {
     QString photoDownloadState() const {
         return m_photoBatchState;
     }
-    QString syncState() const {
-        return m_syncState;
-    }
+    QString syncState() const;
     double photoCacheMB() const {
         return m_photoBytes / (1024.0 * 1024.0);
     }
@@ -208,6 +209,10 @@ class Lem : public QObject {
     Q_INVOKABLE void saveStation(QString id, QString baseUpdated, QVariantMap fields);
     QVariantMap current() const;
     QVariantMap photosByCheckpoint() const;
+    QVariantMap reviewTextIssues() const;
+    QVariantMap reviewEvidenceIssues() const { return m_reviewEvidenceIssues; }
+    bool reviewingEvidence() const { return m_reviewingEvidence; }
+    Q_INVOKABLE void setReviewVisible(bool visible);
     QVariantList sections() const {
         return Checklist::displayTemplate(m_template)["sections"].toArray().toVariantList();
     }
@@ -389,6 +394,7 @@ class Lem : public QObject {
     void ownPasswordChangeFinished(bool saved, QString message);
     void currentChanged();
     void photosChanged();
+    void reviewEvidenceChanged();
     void contractExportCancelled();
 
   private:
@@ -430,8 +436,14 @@ class Lem : public QObject {
     QString m_attachReport, m_attachCheckpoint;
     int m_attachDone = 0, m_attachFailed = 0;
     QString m_copyScope;
-    QString m_pendingCopySource, m_pendingCopyScope, m_pendingCopyTarget;
+    // Both groups share one target until the last copy succeeds or fails.
+    QString m_pendingCopySource, m_pendingCopyScope;
+    // An empty result means success. Keep failures visible across the queue.
+    QMap<QString, QString> m_groupCopyResults;
+    bool m_releaseCopyOnExit = false;
+    void startGroupCopy(const QString &sourceId);
     void startPendingGroupCopy();
+    void finishGroupCopy(const QString &error = {});
     void beginQveCopy(QJsonObject source);
     void copyNextQvePhoto(int index);
     void stageQvePhoto(int index, const QByteArray &bytes);
@@ -470,6 +482,7 @@ class Lem : public QObject {
     void consumeCameraResult(const QString &cache);
     void takeCapture(QString key, bool video);
     bool m_cameraPending = false;
+    QByteArray m_cameraResultFallback;
     using Failure = std::function<void(int, QString)>;
     static QString serverMessage(const QString &error);
     using Callback = std::function<void(QByteArray)>;
@@ -497,6 +510,7 @@ class Lem : public QObject {
     bool canResumeInterventionDraft(const QJsonObject &report) const;
     void startSync(bool manual);
     bool releasePhotoSync(QString reportId);
+    void scheduleReleasedReport(const QJsonObject &report);
     void syncFailed(int code, QString message);
     bool mergeSync(QJsonObject sent, bool complete = false, QJsonValue serverPhotos = {},
                    bool recoveredConflict = false);
@@ -523,6 +537,12 @@ class Lem : public QObject {
     mutable QJsonObject m_projectedCurrent;
     mutable QVariantMap m_currentProjection, m_photoProjection;
     mutable QJsonArray m_projectedPhotos;
+    void reviewCurrentEvidence();
+    QJsonObject m_reviewSource;
+    QVariantMap m_reviewEvidenceIssues;
+    quint64 m_reviewRequest = 0;
+    bool m_reviewVisible = false;
+    bool m_reviewingEvidence = false;
     QJsonArray m_notifiedContracts;
     QJsonArray m_orders, m_orderCandidates;
     QTimer m_orderExpiry;

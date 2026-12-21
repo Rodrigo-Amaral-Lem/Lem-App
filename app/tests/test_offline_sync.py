@@ -349,7 +349,7 @@ async def delay_put(request, call_next):
                         assert (folder / marker).is_file()
                         if crash_put == "incomplete":
                             assert (folder / "incomplete").is_file()
-                        auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.20.0")}
+                        auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.21.0")}
                         login = client.post(URL + "/api/login", headers=auth,
                                             json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
                         auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]
@@ -419,7 +419,7 @@ def check_delete_ack(client, run_native, args, folder):
     state = ("--state", str(folder))
     first = run_native(*args, *state, "--delete-ack")
     url = URL
-    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.20.0")}
+    auth = {"X-Lem-Client-Version": os.environ.get("LEM_TEST_CLIENT_VERSION", "0.21.0")}
     login = client.post(url + "/api/login", headers=auth,
                         json={"email": "admin@lem.pt", "password": "IntegrationPassword123!"})
     auth["Authorization"] = "Bearer " + login.raise_for_status().json()["token"]

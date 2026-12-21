@@ -246,6 +246,55 @@ def check_report_editor():
     print("PASS: fixed Android question position through sync and editor above the keyboard")
 
 
+def check_editor_rotation(device):
+    original = copy.deepcopy(values["current"])
+    w.resize(320, 560)
+    js('win.contentItem.SafeArea.additionalMargins.top = 24; jumpTo(3, "EST.02")')
+    QTest.qWait(180)
+    js("chromeReveal = 0")
+    QTest.qWait(240)
+    view = find_visual(w.contentItem(), "reportScroll")
+    field = find_visual(w.contentItem(), "value_EST.02")
+
+    # Tap below mid-screen with the group bar hidden. The input must move
+    # before Android can pan the window to its original position.
+    center = QPoint(int(field.width() / 2), int(field.height() / 2))
+    delta = field.mapToScene(center).y() - 298
+    view.setProperty("contentY", view.property("contentY") + delta)
+    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, field.mapToScene(center).toPoint())
+    assert field.hasActiveFocus()
+    bottom = field.mapToScene(QPoint(0, 0)).y() + field.height()
+    assert bottom <= w.height() / 2 - js("touchHeight"), bottom
+    QTest.keyClick(w, Qt.Key.Key_E)
+
+    # Back can leave focus in the editor without a visible keyboard. Reflow
+    # moves EST.02 out of view if the old pixel offset is retained on rotation.
+    w.resize(560, 320)
+    QTest.qWait(280)
+    top = field.mapToItem(view, QPoint(0, 0)).y()
+    assert js("reportScroll.SafeArea.margins.top") == 24
+    assert 24 <= top and top + field.height() <= js("reportScroll.editorBottom"), top
+    assert field.hasActiveFocus()
+    QTest.keyClick(w, Qt.Key.Key_X)
+    assert values["current"]["payload"]["answers"]["EST.02"]["value"].lower() == "ex"
+
+    # A deliberate swipe takes precedence over restoring stale focus.
+    point, _ = drag_page(device, QPoint(541, 265), 180, 110)
+    QTest.qWait(180)
+    QTest.touchEvent(w, device).release(0, point, w).commit()
+    wait_for(lambda: not view.property("moving"))
+    assert field.hasActiveFocus() and field.mapToItem(view, QPoint(0, 0)).y() + field.height() < 0
+    offset = view.property("contentY")
+    w.resize(600, 340)
+    QTest.qWait(200)
+    assert abs(view.property("contentY") - offset) < 1
+
+    js("reportScroll.forceActiveFocus(); win.contentItem.SafeArea.additionalMargins.top = 0")
+    values["current"] = original
+    lem.changed.emit()
+    print("PASS: focused report field above the keyboard, safe after rotation, manual scroll retained")
+
+
 def check_short_report(device):
     original = copy.deepcopy(values["current"])
     identifier = "PCVE-SÉ-02_2026_2ºS_Âncora-North-Ação"
@@ -385,6 +434,7 @@ def run_checks():
         wait_for(lambda: js("chromeProgress") > 0.999)
         assert not js("chromeHidden")
         check_report_editor()
+        check_editor_rotation(touch_device)
         check_short_report(touch_device)
 
         # Desktop behavior stays fixed, including deliberate scroll movement.
